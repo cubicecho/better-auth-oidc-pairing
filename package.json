@@ -45,8 +45,8 @@
     "test:watch": "vitest"
   },
   "peerDependencies": {
-    "better-auth": ">=1.7.28 <1.8.0",
-    "@better-auth/sso": ">=1.7.28 <1.8.0"
+    "@better-auth/sso": ">=1.7.28 <1.8.0",
+    "better-auth": ">=1.7.28 <1.8.0"
   },
   "devDependencies": {
     "@better-auth/sso": "1.7.28",
@@ -63,5 +63,8 @@
     "semantic-release": "^25.0.5",
     "typescript": "^7.0.2",
     "vitest": "^5.0.5"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
   }
 }

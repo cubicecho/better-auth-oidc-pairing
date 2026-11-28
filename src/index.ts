@@ -2,6 +2,16 @@ export { DISCOVERY_PATH } from './consts.ts';
 export { PAIRING_DEFAULTS, type PairingSettings } from './defaults.ts';
 export { PairingError, PairingFailure } from './errors.ts';
 export {
+  OidcPairingErrorCode,
+  type OidcPairingOptions,
+  oidcPairing,
+  oidcPairingPlugins,
+  type PairingCaller,
+  type ProviderSummary,
+} from './plugin.ts';
+export { providerIdFor } from './provider-id.ts';
+export { type PinnedProvider, ProviderSource } from './providers.ts';
+export {
   ClientAuthMethod,
   type ClientRegistration,
   type ClientRequest,
@@ -11,5 +21,6 @@ export {
   type ProviderMetadata,
   type RegisteredClient,
   registerClient,
+  updateClientRedirect,
 } from './registration.ts';
 export { parseSetupUrl, type SetupUrl } from './setup-url.ts';

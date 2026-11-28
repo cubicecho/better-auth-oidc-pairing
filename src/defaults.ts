@@ -1,16 +1,22 @@
-/** Pairing with an OIDC provider. */
+/** Pairing with OIDC providers. */
 export interface PairingSettings {
-  /** How long one call to the provider may take before it counts as unreachable. */
+  /** How long one call to a provider may take before it counts as unreachable. */
   providerTimeoutMs: number;
-  /** What the sign-in button calls the provider when the setup URL names none. */
+  /** What the sign-in button calls a provider when its setup URL names none. */
   providerName: string;
-  /** The id the paired provider is kept under, and so the last part of its callback path. */
-  providerId: string;
+  /** The id the environment's provider is kept under, and so the last part of its callback path. */
+  pinnedProviderId: string;
+  /** How many providers may be paired beside the environment's. */
+  maxPairedProviders: number;
+  /** The longest a paired provider's id may be, in characters. */
+  providerIdMaxLength: number;
 }
 
 /** The shipped values of `PairingSettings`. */
 export const PAIRING_DEFAULTS: Readonly<PairingSettings> = Object.freeze({
   providerTimeoutMs: 10_000,
   providerName: 'SSO',
-  providerId: 'oidc',
+  pinnedProviderId: 'oidc',
+  maxPairedProviders: 5,
+  providerIdMaxLength: 40,
 });

@@ -9,13 +9,20 @@ deletes it again on unpair (RFC 7592), and (from step 2 of the plan) keeps the p
 
 It replaces the copies of `sso/pairing.ts`, `sso/settings.ts`, `sso/resolvers.ts`, `auth/auth-host.ts` and
 `http/sso.ts` in seven cubicecho apps. **Read [`.agents/plan.md`](.agents/plan.md) before adding anything**:
-it has the decisions (D1–D7), the target surface and the build order. Steps 0 (the protocol) and 1 (the spike: D1 holds) are done.
-Step 2 (the plugin: pair, unpair, status) is next.
+it has the decisions (D1–D7), the target surface and the build order. Steps 0 (the protocol), 1 (the spike: D1 holds) and 2 (the plugin's pair, unpair and list) are done.
+Step 3 (the sign-in start and the one-time-token hand-off) is next.
 
 ## Layout
 
 - `src/setup-url.ts`: `parseSetupUrl`.
-- `src/registration.ts`: `discover`, `registerClient`, `deleteClient`. Plain functions, no better-auth (D6).
+- `src/registration.ts`: `discover`, `registerClient`, `deleteClient`, `updateClientRedirect`. Plain functions,
+  no better-auth (D6).
+- `src/plugin.ts`: `oidcPairing` (the endpoints `listOidcProviders`, `pairOidcProvider`, `unpairOidcProvider`,
+  and the boot in `init`) and `oidcPairingPlugins` (it, after `sso()` set up for it).
+- `src/providers.ts`: the provider rows in `ssoProvider`, the columns the plugin adds to it, and the
+  environment's provider (`syncPinnedProvider`).
+- `src/trust.ts`: trusting the providers' origins in both of better-auth's lists (plan, D1 and D10).
+- `src/provider-id.ts`: `providerIdFor`, a pairing's id.
 - `src/errors.ts`: `PairingFailure`, `PairingError`.
 - `src/defaults.ts`: `PAIRING_DEFAULTS`. `src/consts.ts`: protocol facts.
 - `src/test-support/`: the fakes tests run against, a DCR provider and an OIDC provider. Not published.
@@ -30,7 +37,14 @@ Step 2 (the plugin: pair, unpair, status) is next.
   forgets the pairing whatever it says.
 - **No logging and no `process.env`** (D5, D7). The app logs with its own prefix and passes its config in.
 - **Failures are `PairingError`s with a `reason`**, and the message is a sentence the operator can act on.
-- No `vi.mock` and no real provider: tests run against the fake on a loopback port.
+- **Trust follows the rows.** Anything that adds or removes a provider row calls `retrust` afterwards, and
+  `createOriginTrust` gets the context from `init`, never a request's copy (the handler's copy rebuilds its
+  own list per request). The trust lives in the process, so one server process per database.
+- **A row without a `source` is not ours.** The endpoints answer NOT_FOUND for it, and the environment's id
+  held by one stops the boot.
+- **Refusals are `APIError`s with a `code`** from `OidcPairingErrorCode` or `PairingFailure`, which
+  graphql-better-auth passes on as `extensions.authCode`.
+- No `vi.mock` and no real provider: tests run against the fakes on loopback ports.
 
 ## Stack
 

@@ -10,6 +10,8 @@ import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 
 export const OIDC_CLIENT_ID = 'spike-client';
 export const OIDC_CLIENT_SECRET = 'spike-secret';
+export const OIDC_SETUP_TOKEN = 'oidc-setup';
+export const OIDC_REGISTRATION_TOKEN = 'oidc-rat';
 
 /** Who the provider signs in, as its claims. */
 export interface FakeUser {
@@ -25,6 +27,14 @@ export interface FakeOidc {
   user: FakeUser;
   /** What each token request was refused for, for a test to read when a sign-in fails. */
   tokenRefusals: string[];
+  /** The redirect URIs registered by Dynamic Client Registration. Empty: any is accepted. */
+  registeredRedirects: string[];
+  /** How many registrations arrived, good token or not. */
+  registrationCount: number;
+  /** The `authorization` header of each client delete. */
+  deletions: (string | undefined)[];
+  /** The setup URL that pairs with this provider. */
+  setupUrl(name?: string): string;
   close(): Promise<void>;
 }
 
@@ -56,6 +66,10 @@ export async function startFakeOidc(): Promise<FakeOidc> {
     issuer,
     user: { sub: 'user-1', email: 'owner@example.com', emailVerified: true, name: 'Owner' },
     tokenRefusals: [],
+    registeredRedirects: [],
+    registrationCount: 0,
+    deletions: [],
+    setupUrl: (name = 'heautou') => `${issuer}#setup=${OIDC_SETUP_TOKEN}&name=${encodeURIComponent(name)}`,
     close: () =>
       new Promise((resolve) => {
         server.closeAllConnections();
@@ -81,8 +95,23 @@ export async function startFakeOidc(): Promise<FakeOidc> {
       send(res, 200, { keys: [jwk] });
       return;
     }
+    if (url.pathname === '/register' && req.method === 'POST') {
+      await register(req, res);
+      return;
+    }
+    if (url.pathname === `/register/${OIDC_CLIENT_ID}` && req.method === 'DELETE') {
+      oidc.deletions.push(req.headers.authorization);
+      res.writeHead(204).end();
+      return;
+    }
     if (url.pathname === '/authorize') {
       const redirectUri = url.searchParams.get('redirect_uri') ?? '';
+      const isUnregistered =
+        oidc.registeredRedirects.length > 0 && oidc.registeredRedirects.includes(redirectUri) === false;
+      if (isUnregistered) {
+        send(res, 400, { error: 'invalid_request', error_description: `unregistered redirect_uri ${redirectUri}` });
+        return;
+      }
       const code = randomUUID();
       codes.set(code, { redirectUri, codeChallenge: url.searchParams.get('code_challenge'), user: oidc.user });
       const back = new URL(redirectUri);
@@ -106,6 +135,25 @@ export async function startFakeOidc(): Promise<FakeOidc> {
       return;
     }
     send(res, 404, {});
+  }
+
+  async function register(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    oidc.registrationCount++;
+    const body: unknown = JSON.parse(await readBody(req));
+    if (req.headers.authorization !== `Bearer ${OIDC_SETUP_TOKEN}`) {
+      send(res, 401, { error: 'invalid_token' });
+      return;
+    }
+    const redirects = typeof body === 'object' && body !== null && 'redirect_uris' in body ? body.redirect_uris : [];
+    oidc.registeredRedirects = Array.isArray(redirects) ? redirects.map(String) : [];
+    send(res, 201, {
+      client_id: OIDC_CLIENT_ID,
+      client_secret: OIDC_CLIENT_SECRET,
+      token_endpoint_auth_method: 'client_secret_basic',
+      redirect_uris: oidc.registeredRedirects,
+      registration_access_token: OIDC_REGISTRATION_TOKEN,
+      registration_client_uri: `${issuer}/register/${OIDC_CLIENT_ID}`,
+    });
   }
 
   async function token(req: IncomingMessage, res: ServerResponse): Promise<void> {

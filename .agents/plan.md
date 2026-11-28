@@ -53,8 +53,21 @@ tests, and CI runs them against the lowest and latest of the peer range.
 
 The fallback (packaging `genericOAuth` + `AuthHost`) is not needed.
 
-**D2. One provider per instance, under a fixed id** (`PAIRING_DEFAULTS.providerId`, `oidc`). It matches
-today's apps and keeps `trustedProviders` static.
+**D2. Several providers per instance, each a row keyed by its `providerId`.** The environment's provider
+(D5) and any number of paired ones sit side by side, up to `PAIRING_DEFAULTS.maxPairedProviders`.
+
+- **Ids:** the environment's provider is `PAIRING_DEFAULTS.pinnedProviderId` (`oidc`). A pairing's id is a
+  slug of the setup URL's `name` (`heautou`), with `-2`, `-3`… when it is taken. The id is the last part
+  of the callback path, and each pairing registers its own exact redirect URI.
+- **An issuer is paired once.** Pairing an issuer that is already a provider (pinned or paired) is
+  `CONFLICT`.
+- **Every provider can vouch for any address**, because linking by address is on (`trustEmailVerified`).
+  So each one added widens who can sign in as an existing account. Only a caller passing `canPair` adds one,
+  and the apps' settings page says this where a provider is added.
+- **Extra columns on `ssoProvider`** (through the sso plugin's `schema.ssoProvider.additionalFields`, set by
+  the preset): `name` (the button's label), `source` (`env` or `paired`), `registrationAccessToken` and
+  `registrationClientUri` (RFC 7592). One row per provider, nothing to keep in step with it. A row
+  without a `source` is not ours: the plugin's endpoints answer NOT_FOUND for it.
 
 **D3. The plugin ends the sign-in, not the app.** An `after` hook on `/sso/callback/:providerId`
 replaces the session cookie with a one-time token on the redirect (`/auth/sso?token=…`), as
@@ -62,13 +75,18 @@ replaces the session cookie with a one-time token on the redirect (`/auth/sso?to
 state cookie. Apps forward `/api/auth/*` to `auth.handler` for these two routes, and `http/sso.ts`
 goes away. Option `handOff: 'one-time-token' | 'cookie'`, default the first.
 
-**D4. Who may pair is the app's rule**, passed in as `canPair(ctx)`. The apps differ: owner in
-s3-artifacts-mcp, admin in ethos, anyone while there are no users in all of them. Refusals are
-`FORBIDDEN`. Pairing over an existing pairing is `CONFLICT`.
+**D4. Who may pair is the app's rule**, passed in as `canPair({ userId })`. The apps differ: owner in
+s3-artifacts-mcp, admin in ethos, anyone while there are no users in all of them. The same rule covers
+unpairing and seeing issuers. Refusals are `FORBIDDEN`.
 
-**D5. The environment-pinned provider (`OIDC_ISSUER`, per `cubicecho_backend` → sso.md) is passed in,
-not read.** Option `pinned?: { issuer, clientId, clientSecret, name }`. When it's set, pairing is
-refused and the pinned provider is upserted as the row at boot. The library never reads `process.env`.
+**D5. The environment's provider is passed in, not read, and is fixed.** Option
+`pinned?: { issuer, clientId, clientSecret, clientAuth, name } | null`; the app reads `OIDC_ISSUER` and
+friends itself, and the library never reads `process.env`. At boot (the plugin's `init`) the pinned
+provider is written as the row `oidc` with `source: env`, or updated when it changed, and an `env` row is
+deleted when `pinned` is gone. It makes no network call at boot: the row has no endpoints, and the sso
+plugin discovers them at the first sign-in. Pairing still works beside it (D2). Unpairing it is
+`FORBIDDEN` ("set by the environment"), and status lists it with `source: env`. A paired row is never
+touched by this.
 
 **D6. The protocol half is plain functions, not tied to better-auth.** `parseSetupUrl`, `discover`,
 `registerClient` and `deleteClient` take and return plain data, and are exported, so a fallback (D1)
@@ -82,33 +100,46 @@ the version the spike proved. A minor release can move the internals D1 relies o
 only by a release of this package whose CI has run against it. CI runs the lowest and the latest of the
 range. An app on an older better-auth upgrades as part of moving over (step 5).
 
-**D9. Existing pairings move to the new callback by an RFC 7592 update.** The sso plugin's callback is
-`/api/auth/sso/callback/<id>`, where today's is `/api/auth/callback/oidc`. An app's migration updates the
-client's `redirect_uris` at the provider with the registration access token. A provider that refuses
-leaves that instance to pair again, and the migration says so in the log.
+**D9. Existing instances move over without losing a provider.**
+
+- **A pairing** moves to its new callback (`/api/auth/sso/callback/<id>`, was `/api/auth/callback/oidc`)
+  by an RFC 7592 update of its `redirect_uris` (`updateClientRedirect`), and takes a slug id as a new
+  pairing would. A provider that refuses leaves that instance to pair again, and the migration says so in
+  the log.
+- **The environment's provider** keeps the id `oidc`. Its redirect URI was registered by hand, and there is
+  no registration token to update it with, so each app also serves the old path
+  (`/api/auth/callback/oidc`) as an alias of the new one. Self-hosters change nothing at their provider.
+- **An instance with both** keeps both: the pairing, dormant today because the environment won, comes back
+  as a second provider.
+
+**D10. Trusting a provider's origins.** The plugin trusts the origin of the issuer and of every endpoint
+it fetches (token, JWKS, userinfo), in both places (D1), and stops trusting one when no remaining provider
+uses it. Trusted origins are also valid `callbackURL` targets in better-auth, so a paired provider's
+origin becomes one; it is a provider the owner chose to trust, so that is accepted.
 
 ## Public surface (target)
 
 ```ts
-// The protocol (step 0)
+// The protocol (steps 0, 2)
 parseSetupUrl(text, fallbackName?): SetupUrl
 discover(issuer, overrides?): Promise<ProviderMetadata>
-registerClient(setup, client, overrides?): Promise<RegisteredClient>
+registerClient(setup, client, overrides?): Promise<{ client: RegisteredClient; provider: ProviderMetadata }>
 deleteClient(registration, overrides?): Promise<DeleteOutcome>
+updateClientRedirect(registration, redirectUri, overrides?): Promise<RegisteredClient>
 PairingError, PairingFailure, ClientAuthMethod, DeleteOutcome, PAIRING_DEFAULTS
 
 // The plugin (steps 2–3)
 oidcPairingPlugins(options): [ReturnType<typeof sso>, ReturnType<typeof oidcPairing>]
-//   sso() preset: providersLimit 0, trustEmailVerified, the trustedOrigins function
-//   oidcPairing(): endpoints getOidcPairing (GET), pairOidc, unpairOidc (POST), startOidcSignIn (GET, redirect);
-//   the callback hand-off hook (D3)
+//   sso() preset: providersLimit 0, trustEmailVerified, the extra ssoProvider columns (D2)
+//   oidcPairing(): listOidcProviders (GET), pairOidcProvider, unpairOidcProvider (POST),
+//   startOidcSignIn (GET, redirect, step 3); trusted origins (D1, D10); the hand-off hook (D3, step 3)
 interface OidcPairingOptions {
-  clientName: string;                     // what the app asks the provider to call it
-  canPair(ctx): Promise<boolean>;         // D4
-  signedInURL: string;                    // where the hand-off redirects: `${appUrl}/auth/sso`
-  errorURL: string;                       // `${appUrl}/login`
-  pinned?: PinnedProvider;                // D5
-  handOff?: 'one-time-token' | 'cookie';  // D3
+  clientName: string;                                    // what the app asks the provider to call it
+  canPair(caller: { userId: string | null }): boolean | Promise<boolean>;  // D4
+  pinned?: PinnedProvider | null;                        // D5
+  signedInURL: string;                                   // step 3: where the hand-off redirects
+  errorURL: string;                                      // step 3
+  handOff?: 'one-time-token' | 'cookie';                 // step 3
   settings?: Partial<PairingSettings>;
 }
 ```
@@ -117,15 +148,23 @@ interface OidcPairingOptions {
 
 0. **Scaffold and the protocol (no better-auth).** Package, tooling, CI, release. `setup-url.ts`,
    `registration.ts`, `errors.ts`, `defaults.ts`, `consts.ts`, ported from s3-artifacts-mcp's
-   `sso/pairing.ts` with its tests, against a fake DCR provider on loopback. *Started.*
+   `sso/pairing.ts` with its tests, against a fake DCR provider on loopback. *Done.*
 1. **Spike D1. Done** (`src/sso-spike.test.ts`, with `src/test-support/fake-oidc.ts`). Results:
    (a) a loopback issuer signs in with no rebuild when trusted in both places (D1), (b) an existing
    account links only with `trustEmailVerified`, (c) `providersLimit: 0` refuses `/sso/register` even
    signed in, (d) a row with no `userId` can't be updated, deleted or listed by any signed-in user.
    Also: an untrusted issuer makes `signInSSO` *throw* an `APIError` rather than redirect, so the start
    endpoint (D3) must catch it and redirect to `errorURL` itself.
-2. **Plugin: pair, unpair, status.** Endpoints, `canPair`, CONFLICT and FORBIDDEN, the pinned
-   provider, the trusted-origin bookkeeping. Tests through `auth.api` and through graphql-better-auth.
+2. **Plugin: pair, unpair, status. Done.** The endpoints, `canPair`, CONFLICT and FORBIDDEN,
+   several providers (D2), the pinned provider (D5), trusted origins (D1, D10), `updateClientRedirect`.
+   Tests through `auth.api`, ending in a whole sign-in through a provider paired from a setup URL.
+   graphql-better-auth's view of the endpoints is checked in step 4, with the README. Built as:
+   `listOidcProviders` (GET `/oidc-pairing/providers`), `pairOidcProvider` (POST `/oidc-pairing/pair`) and
+   `unpairOidcProvider` (POST `/oidc-pairing/unpair`); the columns come from the plugin's own `schema`,
+   which better-auth merges into `ssoProvider`, so an app's own `sso()` options are untouched. The issuer
+   and limit checks run before the provider is called. A pinned provider's endpoints must sit on its
+   issuer's origin or a public host: it is discovered at sign-in, and only the issuer's origin is trusted
+   for it.
 3. **Plugin: start and hand-off.** The GET start endpoint and the callback hook (D3), with the
    one-time token. Tests port s3-artifacts-mcp's `http/sso.test.ts`: the whole flow, linking, a name
    from `preferred_username`, no address, bad state.
@@ -139,3 +178,5 @@ interface OidcPairingOptions {
 
 - Package home: its own repo, `cubicecho/better-auth-oidc-pairing`, laid out as graphql-better-auth.
 - `trustEmailVerified` stays on (see the table above) until better-auth removes it.
+- Several providers per instance, the environment's kept fixed beside the paired ones (D2, D5), and an
+  instance with both today keeps both (D9).
