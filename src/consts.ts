@@ -10,6 +10,9 @@ export const SSO_PROVIDER_MODEL = 'ssoProvider';
 /** Where `@better-auth/sso` serves a provider's callback, under better-auth's base URL. */
 export const SSO_CALLBACK_PATH = '/sso/callback';
 
+/** Milliseconds in one minute. */
+export const MS_PER_MINUTE = 60_000;
+
 /** The HTTP statuses a provider's answers are read by. */
 export const HttpStatus = {
   BadRequest: 400,

@@ -10,6 +10,8 @@ export interface PairingSettings {
   maxPairedProviders: number;
   /** The longest a paired provider's id may be, in characters. */
   providerIdMaxLength: number;
+  /** How long the token a sign-in hands the app works: the hop from the callback to the app's page. */
+  handOffTokenTtlMinutes: number;
 }
 
 /** The shipped values of `PairingSettings`. */
@@ -19,4 +21,5 @@ export const PAIRING_DEFAULTS: Readonly<PairingSettings> = Object.freeze({
   pinnedProviderId: 'oidc',
   maxPairedProviders: 5,
   providerIdMaxLength: 40,
+  handOffTokenTtlMinutes: 3,
 });
