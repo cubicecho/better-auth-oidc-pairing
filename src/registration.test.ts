@@ -184,6 +184,13 @@ describe('updateClientRedirect', () => {
     expect(updated).toEqual({ ...client(), registrationAccessToken: 'rat-2' });
   });
 
+  it('derives the new redirect URI from the ones the client has, when given a function', async () => {
+    await updateClientRedirect(client(), ([old]) =>
+      (old ?? '').replace('/api/auth/callback/oidc', '/api/auth/sso/callback/x'),
+    );
+    expect(provider.redirectUris).toEqual(['https://app.example.com/api/auth/sso/callback/x']);
+  });
+
   it('says a pairing the provider no longer knows has to be paired again', async () => {
     const stale = { ...client(), registrationAccessToken: 'rat-old' };
     expect(await reason(updateClientRedirect(stale, NEW_REDIRECT))).toBe(PairingFailure.Expired);

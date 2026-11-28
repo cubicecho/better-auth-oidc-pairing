@@ -10,7 +10,7 @@ export {
   type ProviderSummary,
 } from './plugin.ts';
 export { providerIdFor } from './provider-id.ts';
-export { type PinnedProvider, ProviderSource } from './providers.ts';
+export { type PairedProviderRow, type PinnedProvider, ProviderSource, pairedProviderRow } from './providers.ts';
 export {
   ClientAuthMethod,
   type ClientRegistration,

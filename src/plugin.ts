@@ -16,6 +16,7 @@ import {
   type PinnedProvider,
   PROVIDER_FIELDS,
   ProviderSource,
+  pairedProviderRow,
   type StoredProvider,
   syncPinnedProvider,
   takenProviderIds,
@@ -58,9 +59,12 @@ export interface OidcPairingOptions {
   canPair(caller: PairingCaller): boolean | Promise<boolean>;
   /** The provider set in the app's environment, or null for none. It is kept fixed beside paired ones. */
   pinned?: PinnedProvider | null;
-  /** Where a finished sign-in sends the browser: the app's page that spends the one-time token (`/auth/sso`). */
+  /**
+   * Where a finished sign-in sends the browser: the app's page that spends the one-time token. A path
+   * (`/auth/sso`) is taken on the origin the request came in on, for an app with a per-request base URL.
+   */
   signedInURL: string;
-  /** Where a failed sign-in sends the browser, with `?error=<code>`: the login page. */
+  /** Where a failed sign-in sends the browser, with `?error=<code>`: the login page. A path as for `signedInURL`. */
   errorURL: string;
   /** How a finished sign-in reaches the app. Defaults to a one-time token. */
   handOff?: HandOff;
@@ -165,7 +169,7 @@ export function oidcPairing(options: OidcPairingOptions, signInSSO: SignInSSO) {
             stripSessionCookies(headers, [sessionToken.name, sessionData.name, dontRememberToken.name]);
             // The bearer plugin's copy of the session would otherwise ride along on the redirect.
             headers.delete('set-auth-token');
-            const target = new URL(options.signedInURL);
+            const target = new URL(options.signedInURL, ctx.context.baseURL);
             target.searchParams.set('token', token);
             headers.set('location', target.toString());
           }),
@@ -184,8 +188,8 @@ export function oidcPairing(options: OidcPairingOptions, signInSSO: SignInSSO) {
               method: 'POST',
               body: {
                 providerId: ctx.params.providerId,
-                callbackURL: options.signedInURL,
-                errorCallbackURL: options.errorURL,
+                callbackURL: new URL(options.signedInURL, ctx.context.baseURL).toString(),
+                errorCallbackURL: new URL(options.errorURL, ctx.context.baseURL).toString(),
               },
               headers: ctx.headers ?? new Headers(),
               returnHeaders: true,
@@ -197,7 +201,7 @@ export function oidcPairing(options: OidcPairingOptions, signInSSO: SignInSSO) {
               isAPIError(error) && typeof error.body?.code === 'string'
                 ? error.body.code
                 : OidcPairingErrorCode.SignInFailed;
-            const target = new URL(options.errorURL);
+            const target = new URL(options.errorURL, ctx.context.baseURL);
             target.searchParams.set('error', code);
             return redirect(target.toString(), new Headers());
           }
@@ -273,7 +277,10 @@ export function oidcPairing(options: OidcPairingOptions, signInSSO: SignInSSO) {
             );
           }
           try {
-            await createPairedProvider(adapter, providerId, setup.name, { ...client, clientSecret }, provider);
+            await createPairedProvider(
+              adapter,
+              pairedProviderRow(providerId, setup.name, { ...client, clientSecret }, provider),
+            );
           } catch (error) {
             // Nothing points at the client now, so it goes too.
             await deleteClient(client, settings);

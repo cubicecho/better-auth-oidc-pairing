@@ -232,7 +232,8 @@ const SERVER_SET_METADATA = [
  * with `redirect_uris` replaced. For an app whose callback path changed.
  *
  * @param client - The client as stored, with its registration access token and URI.
- * @param redirectUri - The one redirect URI the client should have from now on.
+ * @param redirectUri - The one redirect URI the client should have from now on, or a function of the
+ * redirect URIs it has now, for a caller that keeps the origin it was paired on.
  * @param [overrides] - Settings to use instead of `PAIRING_DEFAULTS`.
  * @returns The client as the provider now has it. The provider may have rotated the secret or the
  * registration access token, so store this in place of the old one.
@@ -241,7 +242,7 @@ const SERVER_SET_METADATA = [
  */
 export async function updateClientRedirect(
   client: RegisteredClient,
-  redirectUri: string,
+  redirectUri: string | ((current: string[]) => string),
   overrides: Partial<PairingSettings> = {},
 ): Promise<RegisteredClient> {
   const { registrationAccessToken, registrationClientUri } = client;
@@ -258,6 +259,8 @@ export async function updateClientRedirect(
     throw await updateRefusal(read);
   }
   const current = await jsonBody(read);
+  const currentRedirects = Array.isArray(current.redirect_uris) ? current.redirect_uris.map(String) : [];
+  const nextRedirect = typeof redirectUri === 'string' ? redirectUri : redirectUri(currentRedirects);
   const kept = Object.fromEntries(
     Object.entries(current).filter(([key]) => SERVER_SET_METADATA.includes(key) === false),
   );
@@ -266,7 +269,7 @@ export async function updateClientRedirect(
     {
       method: 'PUT',
       headers: { authorization, 'content-type': 'application/json', accept: 'application/json' },
-      body: JSON.stringify({ ...kept, client_id: client.clientId, redirect_uris: [redirectUri] }),
+      body: JSON.stringify({ ...kept, client_id: client.clientId, redirect_uris: [nextRedirect] }),
     },
     settings,
   );

@@ -111,47 +111,67 @@ export async function takenProviderIds(adapter: Adapter): Promise<string[]> {
   return rows.flatMap((row) => (typeof row.providerId === 'string' ? [row.providerId] : []));
 }
 
+/** A paired provider as an `ssoProvider` row: what `pairedProviderRow` builds. */
+export interface PairedProviderRow {
+  providerId: string;
+  issuer: string;
+  domain: string;
+  name: string;
+  source: ProviderSource;
+  registrationAccessToken: string | null;
+  registrationClientUri: string | null;
+  /** JSON, in the shape `@better-auth/sso` reads. */
+  oidcConfig: string;
+}
+
 /**
- * Writes a newly paired provider, with every endpoint filled in so a sign-in never has to discover them.
+ * Builds the `ssoProvider` row for a paired provider, with every endpoint filled in so a sign-in never has
+ * to discover them. Exported for an app that moves an existing pairing over with its own database client.
  *
- * @param adapter - better-auth's adapter.
- * @param providerId - The id picked for it.
+ * @param providerId - The id picked for it (`providerIdFor`).
  * @param name - What the sign-in button calls it.
  * @param client - The client the provider registered. It must have a secret.
  * @param provider - What the provider's discovery document said.
+ * @returns The row's columns, by better-auth's field names.
  */
-export async function createPairedProvider(
-  adapter: Adapter,
+export function pairedProviderRow(
   providerId: string,
   name: string,
   client: RegisteredClient & { clientSecret: string },
   provider: ProviderMetadata,
-): Promise<void> {
-  await adapter.create({
-    model: SSO_PROVIDER_MODEL,
-    data: {
-      providerId,
+): PairedProviderRow {
+  return {
+    providerId,
+    issuer: client.issuer,
+    domain: new URL(client.issuer).hostname,
+    name,
+    source: ProviderSource.Paired,
+    registrationAccessToken: client.registrationAccessToken,
+    registrationClientUri: client.registrationClientUri,
+    oidcConfig: JSON.stringify({
       issuer: client.issuer,
-      domain: new URL(client.issuer).hostname,
-      name,
-      source: ProviderSource.Paired,
-      registrationAccessToken: client.registrationAccessToken,
-      registrationClientUri: client.registrationClientUri,
-      oidcConfig: JSON.stringify({
-        issuer: client.issuer,
-        clientId: client.clientId,
-        clientSecret: client.clientSecret,
-        tokenEndpointAuthentication: client.clientAuth,
-        authorizationEndpoint: provider.authorizationEndpoint,
-        tokenEndpoint: provider.tokenEndpoint,
-        jwksEndpoint: provider.jwksUri,
-        userInfoEndpoint: provider.userinfoEndpoint ?? undefined,
-        discoveryEndpoint: `${client.issuer}${DISCOVERY_PATH}`,
-        pkce: true,
-        scopes: OIDC_SCOPES,
-      }),
-    },
-  });
+      clientId: client.clientId,
+      clientSecret: client.clientSecret,
+      tokenEndpointAuthentication: client.clientAuth,
+      authorizationEndpoint: provider.authorizationEndpoint,
+      tokenEndpoint: provider.tokenEndpoint,
+      jwksEndpoint: provider.jwksUri,
+      userInfoEndpoint: provider.userinfoEndpoint ?? undefined,
+      discoveryEndpoint: `${client.issuer}${DISCOVERY_PATH}`,
+      pkce: true,
+      scopes: OIDC_SCOPES,
+    }),
+  };
+}
+
+/**
+ * Writes a newly paired provider.
+ *
+ * @param adapter - better-auth's adapter.
+ * @param row - The row, from `pairedProviderRow`.
+ */
+export async function createPairedProvider(adapter: Adapter, row: PairedProviderRow): Promise<void> {
+  await adapter.create({ model: SSO_PROVIDER_MODEL, data: { ...row } });
 }
 
 /**

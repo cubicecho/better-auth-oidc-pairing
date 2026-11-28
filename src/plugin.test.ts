@@ -42,14 +42,18 @@ interface TestAuthOptions {
   settings?: OidcPairingOptions['settings'];
   canPair?: OidcPairingOptions['canPair'];
   handOff?: HandOff;
+  /** A per-request base URL, as an app with no fixed address has. */
+  dynamicBaseURL?: boolean;
 }
 
 function makeAuth(opts: TestAuthOptions = {}) {
   return betterAuth({
     secret: SECRET,
-    baseURL: APP,
+    baseURL: opts.dynamicBaseURL ? { allowedHosts: ['*'], protocol: 'auto', fallback: APP } : APP,
     database: memoryAdapter(opts.db ?? emptyDb()),
     logger: { disabled: true },
+    // As s3-artifacts-mcp does with no APP_URL: the address comes from the forwarded headers it sets itself.
+    advanced: { trustedProxyHeaders: opts.dynamicBaseURL === true },
     plugins: [
       bearer(),
       ...oidcPairingPlugins({
@@ -57,8 +61,8 @@ function makeAuth(opts: TestAuthOptions = {}) {
         canPair: opts.canPair ?? (() => allowed),
         pinned: opts.pinned,
         settings: opts.settings,
-        signedInURL: `${APP}/auth/sso`,
-        errorURL: `${APP}/login`,
+        signedInURL: '/auth/sso',
+        errorURL: '/login',
         handOff: opts.handOff,
       }),
     ],
@@ -376,5 +380,31 @@ describe('signing in', () => {
     const { location, cookies } = await browserSignIn(auth, 'heautou');
     expect(location.toString()).toBe(`${APP}/auth/sso`);
     expect(cookies).toContain((await auth.$context).authCookies.sessionToken.name);
+  });
+});
+
+describe('a per-request base URL', () => {
+  const LAN = { 'x-forwarded-host': 'lan.test:3005', 'x-forwarded-proto': 'http' };
+
+  it('pairs with a redirect URI on the address the caller used, and signs in there', async () => {
+    const auth = makeAuth({ dynamicBaseURL: true });
+    await auth.api.pairOidcProvider({ body: { setupUrl: oidc.setupUrl() }, headers: new Headers(LAN) });
+    expect(oidc.registeredRedirects).toEqual(['http://lan.test:3005/api/auth/sso/callback/heautou']);
+
+    const start = await auth.handler(
+      new Request('http://localhost/api/auth/oidc-pairing/sign-in/heautou', { headers: LAN }),
+    );
+    const authorized = await fetch(start.headers.get('location') ?? '', { redirect: 'manual' });
+    const back = new URL(authorized.headers.get('location') ?? '');
+    const callback = await auth.handler(
+      new Request(`http://localhost${back.pathname}${back.search}`, {
+        headers: { ...LAN, cookie: cookieHeader(start.headers.getSetCookie()) },
+      }),
+    );
+    const landed = new URL(callback.headers.get('location') ?? '');
+    expect(`${landed.origin}${landed.pathname}`).toBe('http://lan.test:3005/auth/sso');
+    await expect(
+      auth.api.verifyOidcSignIn({ body: { token: landed.searchParams.get('token') ?? '' } }),
+    ).resolves.toMatchObject({ token: expect.any(String) });
   });
 });
