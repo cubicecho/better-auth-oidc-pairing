@@ -1,0 +1,10 @@
+# 1.0.0 (2026-11-28)
+
+
+### Features
+
+* move a registered client to a new redirect URI ([004c92b](https://github.com/cubicecho/better-auth-oidc-pairing/commit/004c92b0a9900a3a290dd2dc4f1b1e1ee0846dd6))
+* pair with a provider from a setup URL by Dynamic Client Registration ([dbb0a5e](https://github.com/cubicecho/better-auth-oidc-pairing/commit/dbb0a5e21cf0b5757bfeeb20fb2c72fa21c0fff6))
+* pair, list and unpair providers as a better-auth plugin ([ad41821](https://github.com/cubicecho/better-auth-oidc-pairing/commit/ad41821274b75a2b19f3da1b9f06a622fd316857))
+* sign in through a paired provider, handing the app a one-time token ([eafbc8d](https://github.com/cubicecho/better-auth-oidc-pairing/commit/eafbc8df119681ae993ab06d4b663a80fc21b4f7))
+* take app paths on the request's origin, and expose the paired row ([67cd969](https://github.com/cubicecho/better-auth-oidc-pairing/commit/67cd969a45ce195f4359d1064fa72c7b5531090e))
