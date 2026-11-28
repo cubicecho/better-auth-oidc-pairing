@@ -1,0 +1,74 @@
+# AGENTS.md — better-auth-oidc-pairing
+
+## Project
+
+`@cubicecho/better-auth-oidc-pairing` lets a better-auth app pair with an OIDC provider from a setup URL
+(`<issuer>#setup=<token>&name=<name>`): it registers the app by Dynamic Client Registration (RFC 7591),
+deletes it again on unpair (RFC 7592), and (from step 2 of the plan) keeps the provider in
+`@better-auth/sso`'s table, so a pairing takes effect without rebuilding the auth instance.
+
+It replaces the copies of `sso/pairing.ts`, `sso/settings.ts`, `sso/resolvers.ts`, `auth/auth-host.ts` and
+`http/sso.ts` in seven cubicecho apps. **Read [`.agents/plan.md`](.agents/plan.md) before adding anything**:
+it has the decisions (D1–D7), the target surface and the build order. Steps 0 to 3 are built (the protocol, the spike, the plugin's endpoints, the sign-in), and step 4's docs.
+What is left is the first release and moving the apps over (step 5).
+
+## Layout
+
+- `src/setup-url.ts`: `parseSetupUrl`.
+- `src/registration.ts`: `discover`, `registerClient`, `deleteClient`, `updateClientRedirect`. Plain functions,
+  no better-auth (D6).
+- `src/plugin.ts`: `oidcPairing` (the endpoints `listOidcProviders`, `pairOidcProvider`, `unpairOidcProvider`,
+  `startOidcSignIn`, `verifyOidcSignIn`, the callback hook, and the boot in `init`) and `oidcPairingPlugins`
+  (it, after `sso()` set up for it).
+- `src/hand-off.ts`: the one-time token a sign-in ends in, and taking the session cookie off the callback.
+- `src/openapi.ts`: the endpoints' documented responses, which graphql-better-auth types its fields from.
+- `src/providers.ts`: the provider rows in `ssoProvider`, the columns the plugin adds to it, and the
+  environment's provider (`syncPinnedProvider`).
+- `src/trust.ts`: trusting the providers' origins in both of better-auth's lists (plan, D1 and D10).
+- `src/provider-id.ts`: `providerIdFor`, a pairing's id.
+- `src/errors.ts`: `PairingFailure`, `PairingError`.
+- `src/defaults.ts`: `PAIRING_DEFAULTS`. `src/consts.ts`: protocol facts.
+- `src/test-support/`: the fakes tests run against, a DCR provider and an OIDC provider. Not published.
+- `src/sso-spike.test.ts`: what this package relies on in better-auth and `@better-auth/sso` (plan, D1). A failure there after an upgrade means the design needs another look, not a test fix.
+
+## Rules
+
+- **The setup token is a credential.** It's sent once, to the registration endpoint named by the issuer's
+  own discovery document, after checking that the document names the pasted issuer. It never appears in an
+  error, a return value or a log. Tests check both.
+- **Unpair never gets stuck.** `deleteClient` never throws. It returns a `DeleteOutcome`, and the caller
+  forgets the pairing whatever it says.
+- **No logging and no `process.env`** (D5, D7). The app logs with its own prefix and passes its config in.
+- **Failures are `PairingError`s with a `reason`**, and the message is a sentence the operator can act on.
+- **Trust follows the rows.** Anything that adds or removes a provider row calls `retrust` afterwards, and
+  `createOriginTrust` gets the context from `init`, never a request's copy (the handler's copy rebuilds its
+  own list per request). The trust lives in the process, so one server process per database.
+- **A row without a `source` is not ours.** The endpoints answer NOT_FOUND for it, and the environment's id
+  held by one stops the boot.
+- **Every endpoint a client calls has its response documented** in `openapi.ts`, or graphql-better-auth
+  serves it as `JSON`. `graphql.test.ts` fails when one is untyped. A browser redirect takes a path
+  parameter, which keeps it out of GraphQL.
+- **Refusals are `APIError`s with a `code`** from `OidcPairingErrorCode` or `PairingFailure`, which
+  graphql-better-auth passes on as `extensions.authCode`.
+- No `vi.mock` and no real provider: tests run against the fakes on loopback ports.
+
+## Stack
+
+TypeScript (strict, ESM, erasable syntax only, `.ts` specifiers rewritten to `.js` on build), Vitest, Biome
+with `no-negation.grit`. The cubicecho skills apply: `cubicecho_typescript`, `coding-standards`, and
+`cubicecho_backend` → `sso.md` for the design this replaces.
+
+## Scripts
+
+```bash
+npm run check   # biome (with fixes), then tsc --noEmit
+npm test        # vitest
+npm run build   # tsc -> dist/
+```
+
+`npm run check && npm test` is the gate.
+
+## Releases
+
+semantic-release on `main`, from Conventional Commits, published to npm by trusted publishing. Not released
+yet. The package moves to its own repo (`cubicecho/better-auth-oidc-pairing`) before the first release.

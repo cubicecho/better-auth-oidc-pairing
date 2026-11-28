@@ -1,0 +1,410 @@
+import { betterAuth } from 'better-auth';
+import { memoryAdapter } from 'better-auth/adapters/memory';
+import { bearer } from 'better-auth/plugins';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { PairingFailure } from './errors.ts';
+import { HandOff } from './hand-off.ts';
+import { OidcPairingErrorCode, type OidcPairingOptions, oidcPairingPlugins } from './plugin.ts';
+import type { PinnedProvider } from './providers.ts';
+import { ClientAuthMethod, DeleteOutcome } from './registration.ts';
+import {
+  type FakeOidc,
+  OIDC_CLIENT_ID,
+  OIDC_CLIENT_SECRET,
+  OIDC_REGISTRATION_TOKEN,
+  startFakeOidc,
+} from './test-support/fake-oidc.ts';
+
+const APP = 'http://app.test';
+const SECRET = 'plugin-test-secret-that-is-at-least-32-characters';
+
+type Db = Record<string, Record<string, unknown>[]>;
+
+let oidc: FakeOidc;
+let allowed: boolean;
+
+beforeEach(async () => {
+  oidc = await startFakeOidc();
+  allowed = true;
+});
+
+afterEach(async () => {
+  await oidc.close();
+});
+
+function emptyDb(): Db {
+  return { user: [], session: [], account: [], verification: [], ssoProvider: [] };
+}
+
+interface TestAuthOptions {
+  db?: Db;
+  pinned?: PinnedProvider | null;
+  settings?: OidcPairingOptions['settings'];
+  canPair?: OidcPairingOptions['canPair'];
+  handOff?: HandOff;
+  /** A per-request base URL, as an app with no fixed address has. */
+  dynamicBaseURL?: boolean;
+}
+
+function makeAuth(opts: TestAuthOptions = {}) {
+  return betterAuth({
+    secret: SECRET,
+    baseURL: opts.dynamicBaseURL ? { allowedHosts: ['*'], protocol: 'auto', fallback: APP } : APP,
+    database: memoryAdapter(opts.db ?? emptyDb()),
+    logger: { disabled: true },
+    // As s3-artifacts-mcp does with no APP_URL: the address comes from the forwarded headers it sets itself.
+    advanced: { trustedProxyHeaders: opts.dynamicBaseURL === true },
+    plugins: [
+      bearer(),
+      ...oidcPairingPlugins({
+        clientName: 'test-app',
+        canPair: opts.canPair ?? (() => allowed),
+        pinned: opts.pinned,
+        settings: opts.settings,
+        signedInURL: '/auth/sso',
+        errorURL: '/login',
+        handOff: opts.handOff,
+      }),
+    ],
+  });
+}
+type TestAuth = ReturnType<typeof makeAuth>;
+
+function pinnedAt(provider: FakeOidc, name = 'Company SSO'): PinnedProvider {
+  return {
+    issuer: provider.issuer,
+    clientId: OIDC_CLIENT_ID,
+    clientSecret: OIDC_CLIENT_SECRET,
+    clientAuth: ClientAuthMethod.Basic,
+    name,
+  };
+}
+
+function pair(auth: TestAuth, setupUrl: string = oidc.setupUrl()) {
+  return auth.api.pairOidcProvider({ body: { setupUrl } });
+}
+
+async function list(auth: TestAuth) {
+  return auth.api.listOidcProviders({});
+}
+
+function cookieHeader(setCookies: string[]): string {
+  return setCookies.map((cookie) => cookie.split(';')[0]).join('; ');
+}
+
+interface BrowserSignIn {
+  /** Where the callback sent the browser. */
+  location: URL;
+  /** The cookies the callback set, by name. */
+  cookies: string[];
+  callback: Response;
+}
+
+/** Plays the browser through a sign-in: the start route, the provider's authorize step, the callback. */
+async function browserSignIn(auth: TestAuth, providerId: string): Promise<BrowserSignIn> {
+  const start = await auth.handler(new Request(`${APP}/api/auth/oidc-pairing/sign-in/${providerId}`));
+  const startLocation = start.headers.get('location') ?? '';
+  const isAtProvider = startLocation.startsWith('http://127.0.0.1');
+  if (isAtProvider === false) {
+    return { location: new URL(startLocation), cookies: [], callback: start };
+  }
+  const authorized = await fetch(startLocation, { redirect: 'manual' });
+  const callback = await auth.handler(
+    new Request(authorized.headers.get('location') ?? '', {
+      headers: { cookie: cookieHeader(start.headers.getSetCookie()) },
+    }),
+  );
+  const cookies = callback.headers.getSetCookie().map((cookie) => cookie.slice(0, cookie.indexOf('=')));
+  return { location: new URL(callback.headers.get('location') ?? ''), cookies, callback };
+}
+
+/** Signs in through a provider and spends the token, answering the user's address or where it ended. */
+async function signIn(auth: TestAuth, providerId: string): Promise<string> {
+  const { location } = await browserSignIn(auth, providerId);
+  const token = location.searchParams.get('token');
+  if (location.pathname !== '/auth/sso' || token === null) {
+    return location.toString();
+  }
+  const verified = await auth.api.verifyOidcSignIn({ body: { token } });
+  const session = await auth.api.getSession({ headers: new Headers({ authorization: `Bearer ${verified.token}` }) });
+  return session?.user.email ?? 'no session';
+}
+
+async function signedInHeaders(auth: TestAuth, email = 'someone@example.com'): Promise<Headers> {
+  const ctx = await auth.$context;
+  const now = new Date();
+  const user = await ctx.adapter.create<{ id: string }>({
+    model: 'user',
+    data: { email, name: email, emailVerified: false, createdAt: now, updatedAt: now },
+  });
+  const session = await ctx.internalAdapter.createSession(user.id);
+  return new Headers({ authorization: `Bearer ${session.token}` });
+}
+
+function refusal(code: string) {
+  return expect.objectContaining({ body: expect.objectContaining({ code }) });
+}
+
+describe('pairing', () => {
+  it('pairs from a setup URL and signs in through it, with no rebuild', async () => {
+    const auth = makeAuth();
+    await expect(pair(auth)).resolves.toEqual({
+      providerId: 'heautou',
+      name: 'heautou',
+      source: 'paired',
+      issuer: oidc.issuer,
+    });
+    expect(oidc.registeredRedirects).toEqual([`${APP}/api/auth/sso/callback/heautou`]);
+    expect(await signIn(auth, 'heautou')).toBe('owner@example.com');
+  });
+
+  it('lists providers, with issuers only for a caller who may pair', async () => {
+    const auth = makeAuth();
+    await pair(auth);
+    expect(await list(auth)).toEqual({
+      canPair: true,
+      providers: [{ providerId: 'heautou', name: 'heautou', source: 'paired', issuer: oidc.issuer }],
+    });
+    allowed = false;
+    expect(await list(auth)).toEqual({
+      canPair: false,
+      providers: [{ providerId: 'heautou', name: 'heautou', source: 'paired', issuer: null }],
+    });
+  });
+
+  it('asks canPair about the signed-in user, and refuses before calling the provider', async () => {
+    let ownerId = '';
+    const auth = makeAuth({ canPair: ({ userId }) => userId === ownerId });
+    const ownerHeaders = await signedInHeaders(auth, 'owner@example.com');
+    ownerId = (await auth.api.getSession({ headers: ownerHeaders }))?.user.id ?? '';
+    const otherHeaders = await signedInHeaders(auth, 'other@example.com');
+
+    await expect(
+      auth.api.pairOidcProvider({ body: { setupUrl: oidc.setupUrl() }, headers: otherHeaders }),
+    ).rejects.toEqual(refusal(OidcPairingErrorCode.NotAllowed));
+    await expect(pair(auth)).rejects.toEqual(refusal(OidcPairingErrorCode.NotAllowed));
+    expect(oidc.registrationCount).toBe(0);
+
+    await expect(
+      auth.api.pairOidcProvider({ body: { setupUrl: oidc.setupUrl() }, headers: ownerHeaders }),
+    ).resolves.toMatchObject({ providerId: 'heautou' });
+  });
+
+  it('pairs an issuer once', async () => {
+    const auth = makeAuth();
+    await pair(auth);
+    await expect(pair(auth, oidc.setupUrl('again'))).rejects.toEqual(refusal(OidcPairingErrorCode.AlreadyPaired));
+    expect(oidc.registrationCount).toBe(1);
+  });
+
+  it('numbers the ids of providers that share a name, and caps how many are paired', async () => {
+    const second = await startFakeOidc();
+    const third = await startFakeOidc();
+    try {
+      const auth = makeAuth({ settings: { maxPairedProviders: 2 } });
+      await expect(pair(auth)).resolves.toMatchObject({ providerId: 'heautou' });
+      await expect(pair(auth, second.setupUrl())).resolves.toMatchObject({ providerId: 'heautou-2' });
+      await expect(pair(auth, third.setupUrl())).rejects.toEqual(refusal(OidcPairingErrorCode.TooManyProviders));
+      expect(third.registrationCount).toBe(0);
+      expect(await signIn(auth, 'heautou-2')).toBe('owner@example.com');
+    } finally {
+      await second.close();
+      await third.close();
+    }
+  });
+
+  it("answers the provider's refusal with its reason, and keeps nothing", async () => {
+    const auth = makeAuth();
+    const spent = `${oidc.issuer}#setup=spent&name=heautou`;
+    await expect(pair(auth, spent)).rejects.toEqual(refusal(PairingFailure.Expired));
+    await expect(pair(auth, 'not a url')).rejects.toEqual(refusal(PairingFailure.BadUrl));
+    expect((await list(auth)).providers).toEqual([]);
+  });
+});
+
+describe('unpairing', () => {
+  it('deletes the client at the provider, forgets the provider and stops trusting its origin', async () => {
+    const auth = makeAuth();
+    await pair(auth);
+    expect((await auth.$context).trustedOrigins).toContain(oidc.issuer);
+    await expect(auth.api.unpairOidcProvider({ body: { providerId: 'heautou' } })).resolves.toEqual({
+      providerId: 'heautou',
+      deletedAtProvider: DeleteOutcome.Removed,
+    });
+    expect(oidc.deletions).toEqual([`Bearer ${OIDC_REGISTRATION_TOKEN}`]);
+    expect((await list(auth)).providers).toEqual([]);
+    expect((await auth.$context).trustedOrigins).not.toContain(oidc.issuer);
+  });
+
+  it('forgets the provider even when it cannot be reached', async () => {
+    const auth = makeAuth({ settings: { providerTimeoutMs: 1000 } });
+    await pair(auth);
+    await oidc.close();
+    await expect(auth.api.unpairOidcProvider({ body: { providerId: 'heautou' } })).resolves.toMatchObject({
+      deletedAtProvider: DeleteOutcome.Unreachable,
+    });
+    expect((await list(auth)).providers).toEqual([]);
+  });
+
+  it('answers an unknown id as not found, and a caller canPair refuses as forbidden', async () => {
+    const auth = makeAuth();
+    await pair(auth);
+    await expect(auth.api.unpairOidcProvider({ body: { providerId: 'nope' } })).rejects.toEqual(
+      refusal(OidcPairingErrorCode.NoSuchProvider),
+    );
+    allowed = false;
+    await expect(auth.api.unpairOidcProvider({ body: { providerId: 'heautou' } })).rejects.toEqual(
+      refusal(OidcPairingErrorCode.NotAllowed),
+    );
+  });
+});
+
+describe("the environment's provider", () => {
+  it('is written at boot, listed as set by the environment, and signs in', async () => {
+    const auth = makeAuth({ pinned: pinnedAt(oidc) });
+    expect((await list(auth)).providers).toEqual([
+      { providerId: 'oidc', name: 'Company SSO', source: 'env', issuer: oidc.issuer },
+    ]);
+    expect(await signIn(auth, 'oidc')).toBe('owner@example.com');
+    await expect(auth.api.unpairOidcProvider({ body: { providerId: 'oidc' } })).rejects.toEqual(
+      refusal(OidcPairingErrorCode.SetByEnvironment),
+    );
+  });
+
+  it('keeps paired providers beside it, and its issuer counts as paired', async () => {
+    const second = await startFakeOidc();
+    try {
+      const auth = makeAuth({ pinned: pinnedAt(oidc) });
+      await expect(pair(auth)).rejects.toEqual(refusal(OidcPairingErrorCode.AlreadyPaired));
+      await pair(auth, second.setupUrl());
+      const sources = (await list(auth)).providers.map(({ providerId, source }) => [providerId, source]);
+      expect(sources.sort()).toEqual([
+        ['heautou', 'paired'],
+        ['oidc', 'env'],
+      ]);
+    } finally {
+      await second.close();
+    }
+  });
+
+  it('follows the environment across boots, and leaves pairings alone', async () => {
+    const second = await startFakeOidc();
+    try {
+      const db = emptyDb();
+      await pair(makeAuth({ db, pinned: pinnedAt(oidc, 'Before') }), second.setupUrl());
+
+      const renamed = makeAuth({ db, pinned: pinnedAt(oidc, 'After') });
+      const names = (await list(renamed)).providers.map(({ name }) => name);
+      expect(names.sort()).toEqual(['After', 'heautou']);
+
+      const unset = makeAuth({ db, pinned: null });
+      expect((await list(unset)).providers).toEqual([expect.objectContaining({ providerId: 'heautou' })]);
+      // The pairing is trusted again at boot, from the database.
+      expect(await signIn(unset, 'heautou')).toBe('owner@example.com');
+    } finally {
+      await second.close();
+    }
+  });
+
+  it("refuses to boot when the environment's id belongs to a row it did not write", async () => {
+    const db = emptyDb();
+    db.ssoProvider.push({ id: 'row-1', providerId: 'oidc', issuer: 'https://id.example.com', domain: 'example.com' });
+    await expect(makeAuth({ db, pinned: pinnedAt(oidc) }).$context).rejects.toThrow('kept for the provider');
+  });
+});
+
+describe("@better-auth/sso's own endpoints", () => {
+  it('cannot read a paired provider, so its secrets stay in the database', async () => {
+    const auth = makeAuth();
+    await pair(auth);
+    const headers = await signedInHeaders(auth);
+    await expect(auth.api.getSSOProvider({ query: { providerId: 'heautou' }, headers })).rejects.toThrow();
+    expect((await auth.api.listSSOProviders({ headers })).providers).toEqual([]);
+  });
+});
+
+describe('signing in', () => {
+  it('hands the app a one-time token instead of a session cookie', async () => {
+    const auth = makeAuth();
+    await pair(auth);
+    const { location, cookies, callback } = await browserSignIn(auth, 'heautou');
+    expect(`${location.origin}${location.pathname}`).toBe(`${APP}/auth/sso`);
+    const cookieNames = (await auth.$context).authCookies;
+    expect(cookies).not.toContain(cookieNames.sessionToken.name);
+    expect(callback.headers.get('set-auth-token')).toBeNull();
+
+    const token = location.searchParams.get('token') ?? '';
+    const verified = await auth.api.verifyOidcSignIn({ body: { token } });
+    expect(verified).toEqual({ token: expect.any(String), userId: expect.any(String) });
+    await expect(auth.api.verifyOidcSignIn({ body: { token } })).rejects.toEqual(
+      refusal(OidcPairingErrorCode.InvalidSignIn),
+    );
+  });
+
+  it('refuses a token past its time', async () => {
+    const auth = makeAuth({ settings: { handOffTokenTtlMinutes: 0 } });
+    await pair(auth);
+    const { location } = await browserSignIn(auth, 'heautou');
+    await expect(
+      auth.api.verifyOidcSignIn({ body: { token: location.searchParams.get('token') ?? '' } }),
+    ).rejects.toEqual(refusal(OidcPairingErrorCode.InvalidSignIn));
+  });
+
+  it('signs an existing account in by the address the provider vouches for', async () => {
+    const auth = makeAuth();
+    await pair(auth);
+    const headers = await signedInHeaders(auth, 'owner@example.com');
+    const existing = await auth.api.getSession({ headers });
+    const { location } = await browserSignIn(auth, 'heautou');
+    const verified = await auth.api.verifyOidcSignIn({ body: { token: location.searchParams.get('token') ?? '' } });
+    expect(verified.userId).toBe(existing?.user.id);
+  });
+
+  it('sends the browser back to the login page when the sign-in cannot start or is refused', async () => {
+    const auth = makeAuth();
+    await pair(auth);
+    const unknown = await browserSignIn(auth, 'nope');
+    expect(unknown.location.pathname).toBe('/login');
+    expect(unknown.location.searchParams.get('error')).toBeTruthy();
+
+    oidc.user = { sub: 'no-address', email: '', emailVerified: false };
+    const refused = await browserSignIn(auth, 'heautou');
+    expect(refused.location.pathname).toBe('/login');
+    expect(refused.location.searchParams.get('error')).toBe('invalid_provider');
+    expect(refused.location.searchParams.has('token')).toBe(false);
+  });
+
+  it("leaves better-auth's session cookie in place when the hand-off is a cookie", async () => {
+    const auth = makeAuth({ handOff: HandOff.Cookie });
+    await pair(auth);
+    const { location, cookies } = await browserSignIn(auth, 'heautou');
+    expect(location.toString()).toBe(`${APP}/auth/sso`);
+    expect(cookies).toContain((await auth.$context).authCookies.sessionToken.name);
+  });
+});
+
+describe('a per-request base URL', () => {
+  const LAN = { 'x-forwarded-host': 'lan.test:3005', 'x-forwarded-proto': 'http' };
+
+  it('pairs with a redirect URI on the address the caller used, and signs in there', async () => {
+    const auth = makeAuth({ dynamicBaseURL: true });
+    await auth.api.pairOidcProvider({ body: { setupUrl: oidc.setupUrl() }, headers: new Headers(LAN) });
+    expect(oidc.registeredRedirects).toEqual(['http://lan.test:3005/api/auth/sso/callback/heautou']);
+
+    const start = await auth.handler(
+      new Request('http://localhost/api/auth/oidc-pairing/sign-in/heautou', { headers: LAN }),
+    );
+    const authorized = await fetch(start.headers.get('location') ?? '', { redirect: 'manual' });
+    const back = new URL(authorized.headers.get('location') ?? '');
+    const callback = await auth.handler(
+      new Request(`http://localhost${back.pathname}${back.search}`, {
+        headers: { ...LAN, cookie: cookieHeader(start.headers.getSetCookie()) },
+      }),
+    );
+    const landed = new URL(callback.headers.get('location') ?? '');
+    expect(`${landed.origin}${landed.pathname}`).toBe('http://lan.test:3005/auth/sso');
+    await expect(
+      auth.api.verifyOidcSignIn({ body: { token: landed.searchParams.get('token') ?? '' } }),
+    ).resolves.toMatchObject({ token: expect.any(String) });
+  });
+});
