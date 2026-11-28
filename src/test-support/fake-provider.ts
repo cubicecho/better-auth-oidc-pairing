@@ -26,6 +26,12 @@ export interface FakeProvider {
   deletions: (string | undefined)[];
   /** What deleting answers. */
   deleteStatus: number;
+  /** The redirect URIs the client has, as RFC 7592 reads and updates see them. */
+  redirectUris: string[];
+  /** Each RFC 7592 update's body. */
+  updates: unknown[];
+  /** What an RFC 7592 update answers. */
+  updateStatus: number;
   close(): Promise<void>;
 }
 
@@ -49,6 +55,9 @@ export async function startFakeProvider(): Promise<FakeProvider> {
     registrations: [],
     deletions: [],
     deleteStatus: 204,
+    redirectUris: ['https://app.example.com/api/auth/callback/oidc'],
+    updates: [],
+    updateStatus: 200,
     close: () =>
       new Promise((resolve) => {
         server.closeAllConnections();
@@ -95,6 +104,38 @@ async function handle(provider: FakeProvider, req: IncomingMessage, res: ServerR
     };
     const [status, answer] = answers[provider.answer];
     send(res, status, answer);
+    return;
+  }
+  const isManaging = req.url === `/register/${CLIENT_ID}`;
+  const isAuthorized = req.headers.authorization === `Bearer ${REGISTRATION_TOKEN}`;
+  if (isManaging && (req.method === 'GET' || req.method === 'PUT') && isAuthorized === false) {
+    send(res, 401, { error: 'invalid_token' });
+    return;
+  }
+  const metadata = () => ({
+    client_id: CLIENT_ID,
+    client_name: 'test-app',
+    redirect_uris: provider.redirectUris,
+    token_endpoint_auth_method: 'client_secret_basic',
+    grant_types: ['authorization_code'],
+    response_types: ['code'],
+    registration_access_token: REGISTRATION_TOKEN,
+    registration_client_uri: `${issuer}/register/${CLIENT_ID}`,
+  });
+  if (isManaging && req.method === 'GET') {
+    send(res, 200, metadata());
+    return;
+  }
+  if (isManaging && req.method === 'PUT') {
+    const body: unknown = JSON.parse(await readBody(req));
+    provider.updates.push(body);
+    if (provider.updateStatus !== 200) {
+      send(res, provider.updateStatus, { error: 'invalid_client_metadata', error_description: 'no' });
+      return;
+    }
+    const redirects = typeof body === 'object' && body !== null && 'redirect_uris' in body ? body.redirect_uris : [];
+    provider.redirectUris = Array.isArray(redirects) ? redirects.map(String) : [];
+    send(res, 200, { ...metadata(), registration_access_token: 'rat-2' });
     return;
   }
   if (req.method === 'DELETE' && req.url === `/register/${CLIENT_ID}`) {

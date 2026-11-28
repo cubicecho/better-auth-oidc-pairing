@@ -12,6 +12,8 @@ export const PairingFailure = {
   Refused: 'REFUSED',
   /** The provider is turning requests away for now. */
   RateLimited: 'RATE_LIMITED',
+  /** The pairing has no registration access token, so its client cannot be changed at the provider. */
+  NotManaged: 'NOT_MANAGED',
 } as const;
 /** One of the values in `PairingFailure`. */
 export type PairingFailure = (typeof PairingFailure)[keyof typeof PairingFailure];

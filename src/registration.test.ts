@@ -1,6 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { PairingError, PairingFailure } from './errors.ts';
-import { ClientAuthMethod, DeleteOutcome, deleteClient, discover, registerClient } from './registration.ts';
+import {
+  ClientAuthMethod,
+  DeleteOutcome,
+  deleteClient,
+  discover,
+  type RegisteredClient,
+  registerClient,
+  updateClientRedirect,
+} from './registration.ts';
 import { parseSetupUrl } from './setup-url.ts';
 import {
   CLIENT_ID,
@@ -146,5 +154,45 @@ describe('deleteClient', () => {
       DeleteOutcome.NotManaged,
     );
     expect(provider.deletions).toEqual([]);
+  });
+});
+
+describe('updateClientRedirect', () => {
+  const NEW_REDIRECT = 'https://app.example.com/api/auth/sso/callback/heautou';
+  const client = (): RegisteredClient => ({
+    issuer: provider.issuer,
+    clientId: CLIENT_ID,
+    clientSecret: CLIENT_SECRET,
+    clientAuth: ClientAuthMethod.Basic,
+    registrationAccessToken: REGISTRATION_TOKEN,
+    registrationClientUri: `${provider.issuer}/register/${CLIENT_ID}`,
+  });
+
+  it('writes the metadata back with only the redirect URI changed, and keeps a rotated token', async () => {
+    const updated = await updateClientRedirect(client(), NEW_REDIRECT);
+    expect(provider.redirectUris).toEqual([NEW_REDIRECT]);
+    expect(provider.updates).toEqual([
+      {
+        client_id: CLIENT_ID,
+        client_name: 'test-app',
+        redirect_uris: [NEW_REDIRECT],
+        token_endpoint_auth_method: 'client_secret_basic',
+        grant_types: ['authorization_code'],
+        response_types: ['code'],
+      },
+    ]);
+    expect(updated).toEqual({ ...client(), registrationAccessToken: 'rat-2' });
+  });
+
+  it('says a pairing the provider no longer knows has to be paired again', async () => {
+    const stale = { ...client(), registrationAccessToken: 'rat-old' };
+    expect(await reason(updateClientRedirect(stale, NEW_REDIRECT))).toBe(PairingFailure.Expired);
+  });
+
+  it('passes a refused update on, and refuses a pairing with nothing to update it with', async () => {
+    provider.updateStatus = 400;
+    expect(await reason(updateClientRedirect(client(), NEW_REDIRECT))).toBe(PairingFailure.Refused);
+    const unmanaged = { ...client(), registrationAccessToken: null, registrationClientUri: null };
+    expect(await reason(updateClientRedirect(unmanaged, NEW_REDIRECT))).toBe(PairingFailure.NotManaged);
   });
 });

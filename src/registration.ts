@@ -218,6 +218,88 @@ export async function deleteClient(
   return isGone ? DeleteOutcome.AlreadyGone : DeleteOutcome.Refused;
 }
 
+/** Metadata left out of an RFC 7592 update: what the server sets, and the secret, which the spec lets a client omit. */
+const SERVER_SET_METADATA = [
+  'registration_access_token',
+  'registration_client_uri',
+  'client_secret',
+  'client_secret_expires_at',
+  'client_id_issued_at',
+];
+
+/**
+ * Moves a registered client to a new redirect URI (RFC 7592): reads its metadata, then writes it back
+ * with `redirect_uris` replaced. For an app whose callback path changed.
+ *
+ * @param client - The client as stored, with its registration access token and URI.
+ * @param redirectUri - The one redirect URI the client should have from now on.
+ * @param [overrides] - Settings to use instead of `PAIRING_DEFAULTS`.
+ * @returns The client as the provider now has it. The provider may have rotated the secret or the
+ * registration access token, so store this in place of the old one.
+ * @throws A `PairingError`: `NOT_MANAGED` when the pairing has no registration access token,
+ * `EXPIRED` when the provider no longer accepts it, `REFUSED` or `NOT_A_PROVIDER` otherwise.
+ */
+export async function updateClientRedirect(
+  client: RegisteredClient,
+  redirectUri: string,
+  overrides: Partial<PairingSettings> = {},
+): Promise<RegisteredClient> {
+  const { registrationAccessToken, registrationClientUri } = client;
+  if (registrationAccessToken === null || registrationClientUri === null) {
+    throw new PairingError(
+      PairingFailure.NotManaged,
+      'This provider gave no way to change the pairing, so it has to be paired again.',
+    );
+  }
+  const settings = { ...PAIRING_DEFAULTS, ...overrides };
+  const authorization = `Bearer ${registrationAccessToken}`;
+  const read = await call(registrationClientUri, { headers: { authorization, accept: 'application/json' } }, settings);
+  if (read.ok === false) {
+    throw await updateRefusal(read);
+  }
+  const current = await jsonBody(read);
+  const kept = Object.fromEntries(
+    Object.entries(current).filter(([key]) => SERVER_SET_METADATA.includes(key) === false),
+  );
+  const written = await call(
+    registrationClientUri,
+    {
+      method: 'PUT',
+      headers: { authorization, 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify({ ...kept, client_id: client.clientId, redirect_uris: [redirectUri] }),
+    },
+    settings,
+  );
+  if (written.ok === false) {
+    throw await updateRefusal(written);
+  }
+  const body = await jsonBody(written);
+  return {
+    ...client,
+    clientSecret: text(body.client_secret) ?? client.clientSecret,
+    registrationAccessToken: text(body.registration_access_token) ?? registrationAccessToken,
+    registrationClientUri: text(body.registration_client_uri) ?? registrationClientUri,
+  };
+}
+
+/**
+ * Turns a refused RFC 7592 read or update into what to tell the operator.
+ *
+ * @param response - The provider's answer.
+ * @returns The error to throw.
+ */
+async function updateRefusal(response: Response): Promise<PairingError> {
+  if (response.status === HttpStatus.Unauthorized || response.status === HttpStatus.NotFound) {
+    return new PairingError(
+      PairingFailure.Expired,
+      'The provider no longer knows this pairing, so it has to be paired again.',
+    );
+  }
+  const body = await jsonBody(response);
+  const description = text(body.error_description) ?? text(body.error) ?? `it answered ${response.status}`;
+  return new PairingError(PairingFailure.Refused, `The provider would not change the pairing: ${description}.`);
+}
+
 /**
  * Fetches with the pairing timeout, calling any network failure the provider being unreachable.
  *
