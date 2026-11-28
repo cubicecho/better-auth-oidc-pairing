@@ -1,0 +1,118 @@
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
+
+// A stand-in for heautou's Dynamic Client Registration on a loopback port: discovery naming a
+// registration endpoint, registration on a known initial access token (RFC 7591), and deleting the
+// client on its registration access token (RFC 7592). The knobs are plain fields, set per test.
+
+export const SETUP_TOKEN = 'iat-good';
+export const CLIENT_ID = 'app-client';
+export const CLIENT_SECRET = 'app-secret';
+export const REGISTRATION_TOKEN = 'rat-1';
+
+/** What the next registration answers, when the token is good. */
+export type RegistrationAnswer = 'created' | 'createdPost' | 'noClientId' | 'badRedirect' | 'rateLimited' | 'teapot';
+
+export interface FakeProvider {
+  issuer: string;
+  /** What discovery says the issuer is. Set it to something else to forge the document. */
+  claimedIssuer: string;
+  /** Whether discovery names a registration endpoint. */
+  canRegister: boolean;
+  answer: RegistrationAnswer;
+  /** Each registration's body and `authorization` header. */
+  registrations: { body: unknown; authorization: string | undefined }[];
+  /** Each delete's `authorization` header. */
+  deletions: (string | undefined)[];
+  /** What deleting answers. */
+  deleteStatus: number;
+  close(): Promise<void>;
+}
+
+/**
+ * Starts a fake provider.
+ *
+ * @returns The provider, listening on 127.0.0.1.
+ */
+export async function startFakeProvider(): Promise<FakeProvider> {
+  const server = createServer((req, res) => {
+    handle(provider, req, res).catch(() => send(res, 500, {}));
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+  const issuer = `http://127.0.0.1:${port}`;
+  const provider: FakeProvider = {
+    issuer,
+    claimedIssuer: issuer,
+    canRegister: true,
+    answer: 'created',
+    registrations: [],
+    deletions: [],
+    deleteStatus: 204,
+    close: () =>
+      new Promise((resolve) => {
+        server.closeAllConnections();
+        server.close(() => resolve());
+      }),
+  };
+  return provider;
+}
+
+async function handle(provider: FakeProvider, req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const { issuer } = provider;
+  if (req.method === 'GET' && req.url === '/.well-known/openid-configuration') {
+    send(res, 200, {
+      issuer: provider.claimedIssuer,
+      authorization_endpoint: `${issuer}/authorize`,
+      token_endpoint: `${issuer}/token`,
+      jwks_uri: `${issuer}/jwks`,
+      userinfo_endpoint: `${issuer}/userinfo`,
+      ...(provider.canRegister ? { registration_endpoint: `${issuer}/register` } : {}),
+    });
+    return;
+  }
+  if (req.method === 'POST' && req.url === '/register') {
+    const body: unknown = JSON.parse(await readBody(req));
+    provider.registrations.push({ body, authorization: req.headers.authorization });
+    if (req.headers.authorization !== `Bearer ${SETUP_TOKEN}`) {
+      send(res, 401, { error: 'invalid_token' });
+      return;
+    }
+    const created = {
+      client_id: CLIENT_ID,
+      client_secret: CLIENT_SECRET,
+      token_endpoint_auth_method: 'client_secret_basic',
+      registration_access_token: REGISTRATION_TOKEN,
+      registration_client_uri: `${issuer}/register/${CLIENT_ID}`,
+    };
+    const answers: Record<RegistrationAnswer, [number, unknown]> = {
+      created: [201, created],
+      createdPost: [201, { ...created, token_endpoint_auth_method: 'client_secret_post' }],
+      noClientId: [201, { client_secret: CLIENT_SECRET }],
+      badRedirect: [400, { error: 'invalid_redirect_uri', error_description: 'redirect_uris must be https' }],
+      rateLimited: [429, {}],
+      teapot: [418, {}],
+    };
+    const [status, answer] = answers[provider.answer];
+    send(res, status, answer);
+    return;
+  }
+  if (req.method === 'DELETE' && req.url === `/register/${CLIENT_ID}`) {
+    provider.deletions.push(req.headers.authorization);
+    res.writeHead(provider.deleteStatus).end();
+    return;
+  }
+  send(res, 404, {});
+}
+
+function send(res: ServerResponse, status: number, body: unknown): void {
+  res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
+}
+
+async function readBody(req: IncomingMessage): Promise<string> {
+  let body = '';
+  for await (const chunk of req) {
+    body += chunk;
+  }
+  return body;
+}
