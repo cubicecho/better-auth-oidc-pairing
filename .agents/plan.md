@@ -165,11 +165,20 @@ interface OidcPairingOptions {
    and limit checks run before the provider is called. A pinned provider's endpoints must sit on its
    issuer's origin or a public host: it is discovered at sign-in, and only the issuer's origin is trusted
    for it.
-3. **Plugin: start and hand-off.** The GET start endpoint and the callback hook (D3), with the
+3. **Plugin: start and hand-off. Done.** The GET start endpoint and the callback hook (D3), with the
    one-time token. Tests port s3-artifacts-mcp's `http/sso.test.ts`: the whole flow, linking, a name
-   from `preferred_username`, no address, bad state.
-4. **Docs and release.** README (setup, the app's half: forward the routes, exclude the table, the
-   login page), AGENTS.md rules, first `feat:` release to npm.
+   from `preferred_username`, no address, bad state. Built as: `startOidcSignIn`
+   (GET `/oidc-pairing/sign-in/:providerId`, a path parameter so graphql-better-auth leaves it to HTTP), which
+   calls `sso()`'s `signInSSO` in-process and redirects, or redirects to `errorURL?error=` when it throws; an
+   after hook on the callback that swaps the session cookie (and the bearer plugin's `set-auth-token`) for
+   `signedInURL?token=`; and `verifyOidcSignIn`, which spends the token for `{ token, userId }`. The token is
+   the plugin's own (hashed, in better-auth's verification table), so apps can drop the `oneTimeToken`
+   plugin. Not ported: a name from `preferred_username`. `@better-auth/sso` reads one name claim, so an
+   account from a provider that sends no `name` is named "" (README, "What to know").
+4. **Docs and release. Docs done; the release is not.** README (setup, the app's half: forward the routes, exclude the table, the
+   login page), AGENTS.md rules, first `feat:` release to npm. `graphql.test.ts` checks the GraphQL view.
+   Left: trusted publishing for the package on npm (an npm-side setting), then merging `feat/pairing`, which
+   releases 1.0.0.
 5. **Migrate s3-artifacts-mcp, then the other six.** For each app: better-auth up to the peer range (D8),
    a data migration from `oidc_settings` to `ssoProvider`, and the RFC 7592 update to the new redirect URI
    (D9). This package exports `updateClientRedirect` for it, written in step 2 beside `deleteClient`.
