@@ -1,0 +1,67 @@
+{
+  "name": "@cubicecho/better-auth-oidc-pairing",
+  "version": "0.0.0-development",
+  "description": "Pair a better-auth app with an OIDC provider from a setup URL: Dynamic Client Registration (RFC 7591/7592) on top of @better-auth/sso.",
+  "license": "MIT",
+  "author": "Benjamin Van Treese",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/cubicecho/better-auth-oidc-pairing.git"
+  },
+  "homepage": "https://github.com/cubicecho/better-auth-oidc-pairing#readme",
+  "bugs": {
+    "url": "https://github.com/cubicecho/better-auth-oidc-pairing/issues"
+  },
+  "keywords": [
+    "better-auth",
+    "oidc",
+    "sso",
+    "dynamic-client-registration",
+    "rfc7591"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "prepack": "npm run build",
+    "check": "npm run check:biome && npm run check:types",
+    "check:biome": "biome check --write .",
+    "check:types": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "peerDependencies": {
+    "better-auth": ">=1.7.28 <1.8.0",
+    "@better-auth/sso": ">=1.7.28 <1.8.0"
+  },
+  "devDependencies": {
+    "@better-auth/sso": "1.7.28",
+    "@biomejs/biome": "2.6.2",
+    "@semantic-release/changelog": "^6.0.3",
+    "@semantic-release/commit-analyzer": "^13.0.1",
+    "@semantic-release/git": "^10.0.1",
+    "@semantic-release/github": "^12.0.8",
+    "@semantic-release/npm": "^13.1.5",
+    "@semantic-release/release-notes-generator": "^14.1.1",
+    "@types/node": "^22.13.0",
+    "better-auth": "1.7.28",
+    "jose": "^6.2.18",
+    "semantic-release": "^25.0.5",
+    "typescript": "^7.0.2",
+    "vitest": "^5.0.5"
+  }
+}
