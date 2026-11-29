@@ -107,8 +107,11 @@ range. An app on an older better-auth upgrades as part of moving over (step 5).
   pairing would. A provider that refuses leaves that instance to pair again, and the migration says so in
   the log.
 - **The environment's provider** keeps the id `oidc`. Its redirect URI was registered by hand, and there is
-  no registration token to update it with, so each app also serves the old path
-  (`/api/auth/callback/oidc`) as an alias of the new one. Self-hosters change nothing at their provider.
+  no registration token to update it with. An alias of the old path can't help (sso sends the new URI as
+  `redirect_uri`, and the provider refuses any it doesn't know), so each app's move is a breaking change:
+  operators register `/api/auth/sso/callback/oidc` at their provider, and the app logs it at boot.
+- **A client secret is required** for the environment's provider: sso has no public-client token auth.
+  Each app's preflight refuses `OIDC_ISSUER` without `OIDC_CLIENT_SECRET`, in the same breaking change.
 - **An instance with both** keeps both: the pairing, dormant today because the environment won, comes back
   as a second provider.
 
@@ -173,15 +176,20 @@ interface OidcPairingOptions {
    after hook on the callback that swaps the session cookie (and the bearer plugin's `set-auth-token`) for
    `signedInURL?token=`; and `verifyOidcSignIn`, which spends the token for `{ token, userId }`. The token is
    the plugin's own (hashed, in better-auth's verification table), so apps can drop the `oneTimeToken`
-   plugin. Not ported: a name from `preferred_username`. `@better-auth/sso` reads one name claim, so an
-   account from a provider that sends no `name` is named "" (README, "What to know").
-4. **Docs and release. Docs done; the release is not.** README (setup, the app's half: forward the routes, exclude the table, the
-   login page), AGENTS.md rules, first `feat:` release to npm. `graphql.test.ts` checks the GraphQL view.
-   Left: trusted publishing for the package on npm (an npm-side setting), then merging `feat/pairing`, which
-   releases 1.0.0.
+   plugin. Not ported in 1.0: a name from `preferred_username`; 1.1 adds it (4b).
+4. **Docs and release. Done:** 1.0.0, published by trusted publishing from the release workflow.
+4b. **1.1.0, from what moving the apps turned up. Done.** `clientMetadata` (ethos and telos register
+   `client_uri`), `afterPair`/`afterUnpair` (their second, device client, registered with the same setup
+   token), names from `preferred_username` then the address (through sso's `provisionUser`), no database
+   read until the first request and `pinned` left out leaving the environment's row alone (an instance
+   that only describes the endpoints at codegen), and the README no longer claiming an alias of the old
+   callback works.
 5. **Migrate s3-artifacts-mcp, then the other six.** For each app: better-auth up to the peer range (D8),
    a data migration from `oidc_settings` to `ssoProvider`, and the RFC 7592 update to the new redirect URI
-   (D9). This package exports `updateClientRedirect` for it, written in step 2 beside `deleteClient`.
+   (D9). This package exports `updateClientRedirect` for it, written in step 2 beside `deleteClient`. Each
+   app also: requires a client secret, lists several providers (the environment's beside paired ones), and
+   opens pairing with no owner only for a window after start (the app's `canPair`), the owner pairing from
+   Settings after that. The env apps' moves are breaking changes (D9).
 
 ## Settled
 

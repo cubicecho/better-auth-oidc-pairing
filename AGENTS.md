@@ -18,8 +18,9 @@ What is left is the first release and moving the apps over (step 5).
 - `src/registration.ts`: `discover`, `registerClient`, `deleteClient`, `updateClientRedirect`. Plain functions,
   no better-auth (D6).
 - `src/plugin.ts`: `oidcPairing` (the endpoints `listOidcProviders`, `pairOidcProvider`, `unpairOidcProvider`,
-  `startOidcSignIn`, `verifyOidcSignIn`, the callback hook, and the boot in `init`) and `oidcPairingPlugins`
-  (it, after `sso()` set up for it).
+  `startOidcSignIn`, `verifyOidcSignIn`, the callback hook, `ready`, and `afterPair`/`afterUnpair`) and
+  `oidcPairingPlugins` (it, after `sso()` set up for it, with the naming `provisionUser`).
+- `src/names.ts`: a new account's name from `name`, `preferred_username` or the address.
 - `src/hand-off.ts`: the one-time token a sign-in ends in, and taking the session cookie off the callback.
 - `src/openapi.ts`: the endpoints' documented responses, which graphql-better-auth types its fields from.
 - `src/providers.ts`: the provider rows in `ssoProvider`, the columns the plugin adds to it, and the
@@ -44,7 +45,13 @@ What is left is the first release and moving the apps over (step 5).
   `createOriginTrust` gets the context from `init`, never a request's copy (the handler's copy rebuilds its
   own list per request). The trust lives in the process, so one server process per database.
 - **A row without a `source` is not ours.** The endpoints answer NOT_FOUND for it, and the environment's id
-  held by one stops the boot.
+  held by one refuses the first request.
+- **Building an instance touches no database.** `init` only sets up the trust; the first read (`ready` in
+  `plugin.ts`) runs at the first request, from every endpoint and from the `trustedOrigins` function. A new
+  endpoint awaits `ready` first. `pinned` left out never touches the environment's row; `null` removes it.
+- **Names are filled in from sso's `provisionUser`** (`names.ts`), because better-auth drops claims the user
+  schema has no column for before the create hooks run. Every row carries `CLAIM_MAPPING`.
+- **`afterPair` failing undoes the pairing** as a failed row write does: row, trust, client at the provider.
 - **Every endpoint a client calls has its response documented** in `openapi.ts`, or graphql-better-auth
   serves it as `JSON`. `graphql.test.ts` fails when one is untyped. A browser redirect takes a path
   parameter, which keeps it out of GraphQL.

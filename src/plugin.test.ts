@@ -1,7 +1,7 @@
 import { betterAuth } from 'better-auth';
 import { memoryAdapter } from 'better-auth/adapters/memory';
 import { bearer } from 'better-auth/plugins';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PairingFailure } from './errors.ts';
 import { HandOff } from './hand-off.ts';
 import { OidcPairingErrorCode, type OidcPairingOptions, oidcPairingPlugins } from './plugin.ts';
@@ -12,6 +12,7 @@ import {
   OIDC_CLIENT_ID,
   OIDC_CLIENT_SECRET,
   OIDC_REGISTRATION_TOKEN,
+  OIDC_SETUP_TOKEN,
   startFakeOidc,
 } from './test-support/fake-oidc.ts';
 
@@ -44,6 +45,9 @@ interface TestAuthOptions {
   handOff?: HandOff;
   /** A per-request base URL, as an app with no fixed address has. */
   dynamicBaseURL?: boolean;
+  clientMetadata?: OidcPairingOptions['clientMetadata'];
+  afterPair?: OidcPairingOptions['afterPair'];
+  afterUnpair?: OidcPairingOptions['afterUnpair'];
 }
 
 function makeAuth(opts: TestAuthOptions = {}) {
@@ -64,6 +68,9 @@ function makeAuth(opts: TestAuthOptions = {}) {
         signedInURL: '/auth/sso',
         errorURL: '/login',
         handOff: opts.handOff,
+        clientMetadata: opts.clientMetadata,
+        afterPair: opts.afterPair,
+        afterUnpair: opts.afterUnpair,
       }),
     ],
   });
@@ -306,12 +313,118 @@ describe("the environment's provider", () => {
     }
   });
 
-  it("refuses to boot when the environment's id belongs to a row it did not write", async () => {
+  it("refuses its first request when the environment's id belongs to a row it did not write", async () => {
     const db = emptyDb();
     db.ssoProvider.push({ id: 'row-1', providerId: 'oidc', issuer: 'https://id.example.com', domain: 'example.com' });
-    await expect(makeAuth({ db, pinned: pinnedAt(oidc) }).$context).rejects.toThrow('kept for the provider');
+    await expect(list(makeAuth({ db, pinned: pinnedAt(oidc) }))).rejects.toThrow('kept for the provider');
+  });
+
+  it('is left alone by an instance not given one', async () => {
+    const db = emptyDb();
+    await list(makeAuth({ db, pinned: pinnedAt(oidc) }));
+    const describing = makeAuth({ db });
+    expect((await list(describing)).providers.map(({ source }) => source)).toEqual(['env']);
   });
 });
+
+describe('starting up', () => {
+  it('reads nothing from the database until the first request', async () => {
+    const db = emptyDb();
+    const reads = vi.fn();
+    const watched = new Proxy(db, {
+      get(target, key) {
+        if (key === 'ssoProvider') {
+          reads();
+        }
+        return Reflect.get(target, key);
+      },
+    });
+    const auth = makeAuth({ db: watched, pinned: pinnedAt(oidc) });
+    await auth.$context;
+    expect(reads).not.toHaveBeenCalled();
+    await list(auth);
+    expect(reads).toHaveBeenCalled();
+  });
+});
+
+describe('what the app adds to a pairing', () => {
+  it('registers its extra client metadata, under the fields sign-in needs', async () => {
+    const auth = makeAuth({
+      clientMetadata: ({ baseURL }) => ({
+        client_uri: baseURL,
+        client_name: 'not this',
+        logo_uri: 'https://x.test/l.png',
+      }),
+    });
+    await pair(auth);
+    expect(oidc.registrations[0]).toMatchObject({
+      client_name: 'test-app',
+      client_uri: `${APP}/api/auth`,
+      logo_uri: 'https://x.test/l.png',
+      redirect_uris: [`${APP}/api/auth/sso/callback/heautou`],
+    });
+  });
+
+  it('tells afterPair the setup token and the discovery document', async () => {
+    const afterPair = vi.fn();
+    await pair(makeAuth({ afterPair }));
+    expect(afterPair).toHaveBeenCalledWith(
+      expect.objectContaining({
+        providerId: 'heautou',
+        setup: expect.objectContaining({ issuer: oidc.issuer, token: OIDC_SETUP_TOKEN }),
+        provider: expect.objectContaining({ document: expect.objectContaining({ issuer: oidc.issuer }) }),
+        client: expect.objectContaining({ clientId: OIDC_CLIENT_ID }),
+      }),
+    );
+  });
+
+  it('undoes the pairing when afterPair throws', async () => {
+    const auth = makeAuth({
+      afterPair: () => {
+        throw new Error('device client refused');
+      },
+    });
+    await expect(pair(auth)).rejects.toThrow('device client refused');
+    expect((await list(auth)).providers).toEqual([]);
+    expect(oidc.deletions).toEqual([`Bearer ${OIDC_REGISTRATION_TOKEN}`]);
+  });
+
+  it('tells afterUnpair, and unpairs even when it throws', async () => {
+    const afterUnpair = vi.fn(() => {
+      throw new Error('device client gone already');
+    });
+    const auth = makeAuth({ afterUnpair });
+    await pair(auth);
+    await auth.api.unpairOidcProvider({ body: { providerId: 'heautou' } });
+    expect(afterUnpair).toHaveBeenCalledWith({
+      providerId: 'heautou',
+      issuer: oidc.issuer,
+      deletedAtProvider: DeleteOutcome.Removed,
+    });
+    expect((await list(auth)).providers).toEqual([]);
+  });
+});
+
+describe('naming a new account', () => {
+  it("takes the provider's name claim", async () => {
+    expect(await signedInName({ name: 'Ada Lovelace', preferredUsername: 'ada' })).toBe('Ada Lovelace');
+  });
+
+  it('falls back to preferred_username, then to the local part of the address', async () => {
+    expect(await signedInName({ preferredUsername: 'countess' })).toBe('countess');
+    expect(await signedInName({})).toBe('owner');
+  });
+});
+
+async function signedInName(claims: { name?: string; preferredUsername?: string }): Promise<string> {
+  oidc.user = { sub: 'user-1', email: 'owner@example.com', emailVerified: true, ...claims };
+  const db = emptyDb();
+  const auth = makeAuth({ db });
+  await pair(auth);
+  expect(await signIn(auth, 'heautou')).toBe('owner@example.com');
+  const [user] = db.user;
+  return String(user?.name);
+}
 
 describe("@better-auth/sso's own endpoints", () => {
   it('cannot read a paired provider, so its secrets stay in the database', async () => {
