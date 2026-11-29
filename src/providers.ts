@@ -1,6 +1,7 @@
 import type { AuthContext } from 'better-auth';
 import * as z from 'zod';
 import { DISCOVERY_PATH, OIDC_SCOPES, SSO_PROVIDER_MODEL } from './consts.ts';
+import { CLAIM_MAPPING } from './names.ts';
 import type { ClientAuthMethod, ProviderMetadata, RegisteredClient } from './registration.ts';
 
 // The providers this package keeps, as rows of @better-auth/sso's `ssoProvider` table, with the
@@ -160,6 +161,7 @@ export function pairedProviderRow(
       discoveryEndpoint: `${client.issuer}${DISCOVERY_PATH}`,
       pkce: true,
       scopes: OIDC_SCOPES,
+      mapping: CLAIM_MAPPING,
     }),
   };
 }
@@ -218,6 +220,7 @@ export async function syncPinnedProvider(
       discoveryEndpoint: `${pinned.issuer}${DISCOVERY_PATH}`,
       pkce: true,
       scopes: OIDC_SCOPES,
+      mapping: CLAIM_MAPPING,
     }),
   };
   if (existing === null) {

@@ -29,6 +29,8 @@ export interface ProviderMetadata {
   jwksUri: string;
   /** Absent when the provider puts every claim in the id token. */
   userinfoEndpoint: string | null;
+  /** The whole discovery document, for what this package doesn't read itself (a device authorization endpoint). */
+  document: Readonly<Record<string, unknown>>;
 }
 
 /** What the app asks to be registered as. */
@@ -37,6 +39,11 @@ export interface ClientRequest {
   clientName: string;
   /** The one callback the provider may send the browser back to. */
   redirectUri: string;
+  /**
+   * More client metadata to register (RFC 7591 section 2), such as `client_uri`. The fields sign-in
+   * depends on (name, redirect URIs, auth method, grant and response types) are this package's and win.
+   */
+  metadata?: Readonly<Record<string, unknown>>;
 }
 
 /** The client the provider registered, and what deletes it again. */
@@ -120,6 +127,7 @@ export async function discover(issuer: string, overrides: Partial<PairingSetting
     tokenEndpoint,
     jwksUri,
     userinfoEndpoint: text(doc.userinfo_endpoint),
+    document: doc,
   };
 }
 
@@ -149,6 +157,7 @@ export async function registerClient(
         accept: 'application/json',
       },
       body: JSON.stringify({
+        ...client.metadata,
         client_name: client.clientName,
         redirect_uris: [client.redirectUri],
         token_endpoint_auth_method: ClientAuthMethod.Basic,

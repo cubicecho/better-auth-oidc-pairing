@@ -53,6 +53,7 @@ describe('discover', () => {
       tokenEndpoint: `${provider.issuer}/token`,
       jwksUri: `${provider.issuer}/jwks`,
       userinfoEndpoint: `${provider.issuer}/userinfo`,
+      document: expect.objectContaining({ issuer: provider.issuer, token_endpoint: `${provider.issuer}/token` }),
     });
   });
 

@@ -19,6 +19,7 @@ export interface FakeUser {
   email: string;
   emailVerified: boolean;
   name?: string;
+  preferredUsername?: string;
 }
 
 export interface FakeOidc {
@@ -31,6 +32,8 @@ export interface FakeOidc {
   registeredRedirects: string[];
   /** How many registrations arrived, good token or not. */
   registrationCount: number;
+  /** The body of each registration with a good token. */
+  registrations: Record<string, unknown>[];
   /** The `authorization` header of each client delete. */
   deletions: (string | undefined)[];
   /** The setup URL that pairs with this provider. */
@@ -68,6 +71,7 @@ export async function startFakeOidc(): Promise<FakeOidc> {
     tokenRefusals: [],
     registeredRedirects: [],
     registrationCount: 0,
+    registrations: [],
     deletions: [],
     setupUrl: (name = 'heautou') => `${issuer}#setup=${OIDC_SETUP_TOKEN}&name=${encodeURIComponent(name)}`,
     close: () =>
@@ -144,6 +148,7 @@ export async function startFakeOidc(): Promise<FakeOidc> {
       send(res, 401, { error: 'invalid_token' });
       return;
     }
+    oidc.registrations.push(body as Record<string, unknown>);
     const redirects = typeof body === 'object' && body !== null && 'redirect_uris' in body ? body.redirect_uris : [];
     oidc.registeredRedirects = Array.isArray(redirects) ? redirects.map(String) : [];
     send(res, 201, {
@@ -208,6 +213,7 @@ function claims(user: FakeUser): Record<string, unknown> {
     email: user.email,
     email_verified: user.emailVerified,
     ...(user.name === undefined ? {} : { name: user.name }),
+    ...(user.preferredUsername === undefined ? {} : { preferred_username: user.preferredUsername }),
   };
 }
 

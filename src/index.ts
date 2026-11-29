@@ -6,8 +6,10 @@ export {
   type OidcPairingOptions,
   oidcPairing,
   oidcPairingPlugins,
+  type PairedEvent,
   type PairingCaller,
   type ProviderSummary,
+  type UnpairedEvent,
 } from './plugin.ts';
 export { providerIdFor } from './provider-id.ts';
 export { type PairedProviderRow, type PinnedProvider, ProviderSource, pairedProviderRow } from './providers.ts';
