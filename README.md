@@ -78,9 +78,30 @@ Two routes are browser redirects and stay HTTP. Forward them to `auth.handler`:
 | `GET /api/auth/oidc-pairing/sign-in/:providerId` | Where a login button links to. Sends the browser to the provider |
 | `GET /api/auth/sso/callback/:providerId` | Where the provider sends the browser back. The redirect URI each pairing registers |
 
-An app that had the environment's provider under the old `genericOAuth` callback
-(`/api/auth/callback/oidc`) serves that path as an alias of `/api/auth/sso/callback/oidc`, so the redirect URI
-the operator registered by hand keeps working.
+The environment's provider's redirect URI is `<baseURL>/sso/callback/oidc`, which the operator registers
+at their provider by hand. An app moving over from `genericOAuth` can't keep the old
+`/api/auth/callback/oidc` with an alias route: sso sends the new URI as `redirect_uri`, and a provider
+refuses any URI it doesn't have registered. Tell operators to register the new one.
+
+### More options
+
+| Option | What it does |
+|---|---|
+| `clientMetadata` | More RFC 7591 client metadata to register with each provider, such as `client_uri`. An object, or a function given `{ baseURL }`. The fields sign-in depends on stay the plugin's |
+| `afterPair(event)` | Runs once a provider is paired and stored, with `{ providerId, name, setup, provider, client, baseURL }`. `setup.token` is the setup token, for registering more clients with it (never store or log it), and `provider.document` the whole discovery document. If it throws, the pairing is undone: the row deleted and the client deleted at the provider |
+| `afterUnpair(event)` | Runs once a provider is unpaired, with `{ providerId, issuer, deletedAtProvider }`, for what `afterPair` kept. What it throws is logged, not passed on |
+
+### Starting up
+
+Building an instance reads nothing from the database. The plugin writes the environment's provider and
+trusts the stored ones at the first request (any of its endpoints, or the first `auth.handler` request),
+so an instance built only to describe the endpoints (a GraphQL schema at codegen) needs no database. To
+find a bad database or a clashing `oidc` row at boot rather than at the first sign-in, call
+`await auth.api.listOidcProviders({})` once at startup.
+
+`pinned: null` means "no environment provider" and removes one written before. Leave `pinned` out
+entirely on an instance that shouldn't touch the environment's row, such as one only describing the
+endpoints: it would otherwise delete the real instance's row.
 
 ### Endpoints
 
@@ -145,7 +166,16 @@ Messages are sentences to show the operator, and none contains the setup token.
 - **Trusted origins live in the process.** Run one server process per database.
 - **The environment's provider** is written at every boot under the id `oidc` with no network call, and
   discovered at its first sign-in. Its endpoints must be on its issuer's origin or a public host.
-- **Names**: a new account takes the provider's `name` claim, and an empty name when it sends none.
+- **Names**: a new account takes the provider's `name` claim, else its `preferred_username`, else the
+  address's local part. sso reads only `name`, so the plugin fills the rest in from sso's `provisionUser`
+  just after the account is made (an app's own `provisionUser` runs after). An app's own
+  `user.create.before` hook that fills in a blank name would get there first: leave a blank name alone
+  there for an SSO sign-in.
+- **A client secret is required.** `@better-auth/sso` has no public-client (`none`) token auth, so the
+  environment's provider needs a secret, and a pairing whose provider registers no secret is refused.
+- **The id token** is verified whenever the provider sends one. sso also accepts a token response with no
+  id token and reads the user from the userinfo endpoint, over the back channel, with the client's
+  credentials; there is no option to refuse that.
 
 ## Moving an existing app over
 
