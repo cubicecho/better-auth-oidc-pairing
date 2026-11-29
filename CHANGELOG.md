@@ -1,3 +1,10 @@
+# [1.1.0](https://github.com/cubicecho/better-auth-oidc-pairing/compare/v1.0.0...v1.1.0) (2026-11-29)
+
+
+### Features
+
+* client metadata, pairing hooks, names from preferred_username, and no database read at build ([21f9e9f](https://github.com/cubicecho/better-auth-oidc-pairing/commit/21f9e9f9f32c5c59f1d61e20a94bab5fc0721eab))
+
 # 1.0.0 (2026-11-28)
 
 
