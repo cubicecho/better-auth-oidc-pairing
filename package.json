@@ -30,14 +30,18 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "llms.txt",
+    "_agents/docs"
   ],
   "publishConfig": {
     "access": "public"
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
-    "prepack": "npm run build",
+    "llms": "agent-docs llms",
+    "docs:check": "agent-docs check",
+    "prepack": "npm run build && agent-docs llms",
     "check": "npm run check:biome && npm run check:types",
     "check:biome": "biome check --write .",
     "check:types": "tsc --noEmit",
@@ -51,6 +55,7 @@
   "devDependencies": {
     "@better-auth/sso": "1.7.28",
     "@biomejs/biome": "2.6.2",
+    "@cubicecho/agent-docs": "^0.2.1",
     "@cubicecho/graphql-better-auth": "^1.1.0",
     "@semantic-release/changelog": "^6.0.3",
     "@semantic-release/commit-analyzer": "^13.0.1",
