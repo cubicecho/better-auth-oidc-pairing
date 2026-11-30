@@ -42,3 +42,20 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      # llms.txt is generated at pack time and not committed. Writing it here fails on a bad page or
+      # export, and gives the check an index whose links it follows. Neither depends on better-auth's
+      # version, so one leg runs them.
+      - name: Agent docs
+        if: matrix.better-auth == '1.7.28'
+        run: |
+          npx agent-docs llms
+          npx agent-docs check
+
+      - name: The package carries the agent docs
+        if: matrix.better-auth == '1.7.28'
+        run: |
+          npm pack --dry-run --ignore-scripts 2>&1 | tee pack.log
+          grep -q ' llms.txt$' pack.log
+          grep -q '_agents/docs/01-install.md' pack.log
+          grep -q '_agents/docs/common-mistakes.md' pack.log
