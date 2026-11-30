@@ -8,7 +8,7 @@ deletes it again on unpair (RFC 7592), and (from step 2 of the plan) keeps the p
 `@better-auth/sso`'s table, so a pairing takes effect without rebuilding the auth instance.
 
 It replaces the copies of `sso/pairing.ts`, `sso/settings.ts`, `sso/resolvers.ts`, `auth/auth-host.ts` and
-`http/sso.ts` in seven cubicecho apps. **Read [`.agents/plan.md`](.agents/plan.md) before adding anything**:
+`http/sso.ts` in seven cubicecho apps. **Read [`_agents/plan.md`](_agents/plan.md) before adding anything**:
 it has the decisions (D1–D7), the target surface and the build order. Steps 0 to 3 are built (the protocol, the spike, the plugin's endpoints, the sign-in), and step 4's docs.
 What is left is the first release and moving the apps over (step 5).
 
