@@ -55,7 +55,7 @@
   "devDependencies": {
     "@better-auth/sso": "1.7.28",
     "@biomejs/biome": "2.6.2",
-    "@cubicecho/agent-docs": "^0.2.1",
+    "@cubicecho/agent-docs": "^0.2.2",
     "@cubicecho/graphql-better-auth": "^1.1.0",
     "@semantic-release/changelog": "^6.0.3",
     "@semantic-release/commit-analyzer": "^13.0.1",
