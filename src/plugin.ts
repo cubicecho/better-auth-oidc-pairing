@@ -147,7 +147,7 @@ const PAIRING_FAILURE_STATUS: Record<PairingFailure, 'BAD_REQUEST' | 'TOO_MANY_R
 
 /**
  * The pairing plugin: list, pair and unpair OIDC providers, kept as `@better-auth/sso` providers, with
- * the environment's provider written at boot, a start route for the browser and the one-time-token
+ * the environment's provider written at the first request, a start route for the browser and the one-time-token
  * hand-off. `oidcPairingPlugins` installs it after the `sso()` it needs.
  *
  * @param options - How it is set up.

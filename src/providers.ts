@@ -13,7 +13,7 @@ import { trimTrailingSlashes } from './setup-url.ts';
 
 /** Where a provider came from. */
 export const ProviderSource = {
-  /** The app's environment (`pinned`): fixed, and rewritten at every boot. */
+  /** The app's environment (`pinned`): fixed, and rewritten at the first request of each start. */
   Env: 'env',
   /** A setup URL, pasted by someone `canPair` let in. */
   Paired: 'paired',
