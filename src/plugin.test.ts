@@ -43,6 +43,8 @@ interface TestAuthOptions {
   settings?: OidcPairingOptions['settings'];
   canPair?: OidcPairingOptions['canPair'];
   handOff?: HandOff;
+  /** Whether better-auth keeps the session in a cookie of its own. */
+  cookieCache?: boolean;
   /** A per-request base URL, as an app with no fixed address has. */
   dynamicBaseURL?: boolean;
   clientMetadata?: OidcPairingOptions['clientMetadata'];
@@ -58,6 +60,7 @@ function makeAuth(opts: TestAuthOptions = {}) {
     database: memoryAdapter(opts.db ?? emptyDb()),
     logger: { disabled: true },
     socialProviders: opts.socialProviders ?? {},
+    session: { cookieCache: { enabled: opts.cookieCache === true } },
     // As s3-artifacts-mcp does with no APP_URL: the address comes from the forwarded headers it sets itself.
     advanced: { trustedProxyHeaders: opts.dynamicBaseURL === true },
     plugins: [
@@ -595,6 +598,17 @@ describe('signing in', () => {
     await expect(auth.api.verifyOidcSignIn({ body: { token } })).rejects.toEqual(
       refusal(OidcPairingErrorCode.InvalidSignIn),
     );
+  });
+
+  it('leaves no piece of a session cookie too large for one', async () => {
+    oidc.user = { ...oidc.user, name: 'x'.repeat(6000) };
+    const auth = makeAuth({ cookieCache: true });
+    await pair(auth);
+    const { location, cookies } = await browserSignIn(auth, 'heautou');
+    expect(location.searchParams.get('token')).not.toBeNull();
+    const { sessionToken, sessionData } = (await auth.$context).authCookies;
+    const left = cookies.filter((name) => [sessionToken, sessionData].some((cookie) => name.startsWith(cookie.name)));
+    expect(left).toEqual([]);
   });
 
   it('refuses a token past its time', async () => {
