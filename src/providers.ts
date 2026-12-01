@@ -1,8 +1,11 @@
 import type { AuthContext } from 'better-auth';
 import * as z from 'zod';
-import { DISCOVERY_PATH, OIDC_SCOPES, SSO_PROVIDER_MODEL } from './consts.ts';
+import { ACCOUNT_MODEL, DISCOVERY_PATH, OIDC_SCOPES, PASSWORD_PROVIDER_ID, SSO_PROVIDER_MODEL } from './consts.ts';
+import type { PairingSettings } from './defaults.ts';
 import { CLAIM_MAPPING } from './names.ts';
+import { providerIdFor } from './provider-id.ts';
 import type { ClientAuthMethod, ProviderMetadata, RegisteredClient } from './registration.ts';
+import { trimTrailingSlashes } from './setup-url.ts';
 
 // The providers this package keeps, as rows of @better-auth/sso's `ssoProvider` table, with the
 // columns the plugin adds to it (`PROVIDER_FIELDS`). A row with no `source` was made some other way
@@ -102,14 +105,52 @@ export async function findProvider(adapter: Adapter, providerId: string): Promis
 }
 
 /**
- * Tells whether an id is in use by any `ssoProvider` row, this package's or not.
+ * Picks the id for a newly paired provider: one no `ssoProvider` row has, this package's or not, no other
+ * sign-in method has, and no account link is under. better-auth knows a user by the link's provider id and
+ * the subject, whatever the issuer, so a link left under the id would sign someone else in.
+ *
+ * @param context - The instance's context.
+ * @param name - What the setup URL calls the provider.
+ * @param settings - The plugin's settings.
+ * @returns The id.
+ */
+export async function unusedProviderId(context: AuthContext, name: string, settings: PairingSettings): Promise<string> {
+  const { adapter, socialProviders } = context;
+  const rows = await adapter.findMany<Record<string, unknown>>({ model: SSO_PROVIDER_MODEL });
+  const taken = rows.flatMap((row) => (typeof row.providerId === 'string' ? [row.providerId] : []));
+  taken.push(...socialProviders.map((provider) => provider.id));
+  let providerId = providerIdFor(name, taken, settings);
+  while (await hasAccountLinks(adapter, providerId)) {
+    taken.push(providerId);
+    providerId = providerIdFor(name, taken, settings);
+  }
+  return providerId;
+}
+
+/**
+ * Tells whether any account is linked under a provider id.
  *
  * @param adapter - better-auth's adapter.
- * @returns Every provider id in the table.
+ * @param providerId - The id.
+ * @returns Whether one is.
  */
-export async function takenProviderIds(adapter: Adapter): Promise<string[]> {
-  const rows = await adapter.findMany<Record<string, unknown>>({ model: SSO_PROVIDER_MODEL });
-  return rows.flatMap((row) => (typeof row.providerId === 'string' ? [row.providerId] : []));
+async function hasAccountLinks(adapter: Adapter, providerId: string): Promise<boolean> {
+  const link = await adapter.findOne({ model: ACCOUNT_MODEL, where: [{ field: 'providerId', value: providerId }] });
+  return link !== null;
+}
+
+/**
+ * Deletes the account links under a provider id, so that whoever the id means next starts with none. The
+ * users stay, and are linked again by verified address. Passwords are never deleted.
+ *
+ * @param adapter - better-auth's adapter.
+ * @param providerId - The id.
+ */
+async function deleteAccountLinks(adapter: Adapter, providerId: string): Promise<void> {
+  if (providerId === PASSWORD_PROVIDER_ID) {
+    return;
+  }
+  await adapter.deleteMany({ model: ACCOUNT_MODEL, where: [{ field: 'providerId', value: providerId }] });
 }
 
 /** A paired provider as an `ssoProvider` row: what `pairedProviderRow` builds. */
@@ -178,7 +219,9 @@ export async function createPairedProvider(adapter: Adapter, row: PairedProvider
 
 /**
  * Makes the environment's provider row match `pinned`: written or updated when set, deleted when not.
- * No network call: the row has no endpoints, and `@better-auth/sso` discovers them at sign-in.
+ * No network call: the row has no endpoints, and `@better-auth/sso` discovers them at sign-in. The account
+ * links under its id go when it is removed or moves to another issuer. With no row yet they stay: an app
+ * moving over brings links under the id.
  *
  * @param adapter - better-auth's adapter.
  * @param providerId - The id the environment's provider is kept under.
@@ -201,7 +244,7 @@ export async function syncPinnedProvider(
   }
   if (pinned === null) {
     if (existing !== null) {
-      await adapter.delete({ model: SSO_PROVIDER_MODEL, where });
+      await deleteProvider(adapter, providerId);
     }
     return;
   }
@@ -227,16 +270,22 @@ export async function syncPinnedProvider(
     await adapter.create({ model: SSO_PROVIDER_MODEL, data: { providerId, ...data } });
     return;
   }
+  const hasMoved = trimTrailingSlashes(String(existing.issuer)) !== trimTrailingSlashes(pinned.issuer);
+  if (hasMoved) {
+    await deleteAccountLinks(adapter, providerId);
+  }
   await adapter.update({ model: SSO_PROVIDER_MODEL, where, update: data });
 }
 
 /**
- * Forgets a provider.
+ * Forgets a provider and the account links under its id. The links go first, so a failure leaves a row to
+ * try again with.
  *
  * @param adapter - better-auth's adapter.
  * @param providerId - The provider's id.
  */
 export async function deleteProvider(adapter: Adapter, providerId: string): Promise<void> {
+  await deleteAccountLinks(adapter, providerId);
   await adapter.delete({ model: SSO_PROVIDER_MODEL, where: [{ field: 'providerId', value: providerId }] });
 }
 

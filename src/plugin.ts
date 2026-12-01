@@ -8,7 +8,6 @@ import { PairingError, PairingFailure } from './errors.ts';
 import { consumeHandOffToken, HandOff, mintHandOffToken, stripSessionCookies } from './hand-off.ts';
 import { fallbackName } from './names.ts';
 import { LIST_METADATA, PAIR_METADATA, UNPAIR_METADATA, VERIFY_METADATA } from './openapi.ts';
-import { providerIdFor } from './provider-id.ts';
 import {
   createPairedProvider,
   deleteProvider,
@@ -20,7 +19,7 @@ import {
   pairedProviderRow,
   type StoredProvider,
   syncPinnedProvider,
-  takenProviderIds,
+  unusedProviderId,
 } from './providers.ts';
 import {
   type DeleteOutcome,
@@ -62,7 +61,7 @@ export interface PairingCaller {
 export interface OidcPairingOptions {
   /** What the app asks providers to call it. */
   clientName: string;
-  /** Whether a caller may pair, unpair and see issuers. The app's rule: an owner, an admin, anyone on a new instance. */
+  /** Whether a caller may pair, unpair and see issuers. The app's rule: an owner, an admin, anyone on a new instance. Only `true` is a yes. */
   canPair(caller: PairingCaller): boolean | Promise<boolean>;
   /**
    * The provider set in the app's environment, kept fixed beside paired ones: null for none, which
@@ -188,10 +187,11 @@ export function oidcPairing(
     return loading;
   };
 
-  /** Reads the caller and the app's answer about them. */
+  /** Reads the caller and the app's answer about them. Only `true` is a yes, whatever the rule really returns. */
   const callerMayPair = async (ctx: Parameters<typeof getSessionFromCtx>[0]) => {
     const session = await getSessionFromCtx(ctx);
-    return options.canPair({ userId: session?.user.id ?? null });
+    const answer: unknown = await options.canPair({ userId: session?.user.id ?? null });
+    return answer === true;
   };
 
   /** Refuses a caller `canPair` turned away. */
@@ -340,7 +340,7 @@ export function oidcPairing(
               message: `At most ${settings.maxPairedProviders} providers can be paired. Remove one first.`,
             });
           }
-          const providerId = providerIdFor(setup.name, await takenProviderIds(adapter), settings);
+          const providerId = await unusedProviderId(ctx.context, setup.name, settings);
           const redirectUri = `${baseURL}${SSO_CALLBACK_PATH}/${providerId}`;
           const metadata =
             typeof options.clientMetadata === 'function' ? options.clientMetadata({ baseURL }) : options.clientMetadata;

@@ -101,7 +101,7 @@ find a bad database or a clashing `oidc` row at boot rather than at the first si
 
 `pinned: null` means "no environment provider" and removes one written before. Leave `pinned` out
 entirely on an instance that shouldn't touch the environment's row, such as one only describing the
-endpoints: it would otherwise delete the real instance's row.
+endpoints: it would otherwise delete the real instance's row and its users' account links.
 
 ### Endpoints
 
@@ -109,7 +109,7 @@ endpoints: it would otherwise delete the real instance's row.
 |---|---|---|---|
 | `listOidcProviders` | `GET /oidc-pairing/providers` | anyone | `{ canPair, providers: [{ providerId, name, source, issuer }] }`. `issuer` is null unless `canPair` |
 | `pairOidcProvider` | `POST /oidc-pairing/pair` `{ setupUrl }` | `canPair` | The new provider |
-| `unpairOidcProvider` | `POST /oidc-pairing/unpair` `{ providerId }` | `canPair` | `{ providerId, deletedAtProvider }`. It is forgotten even when the provider can't be reached |
+| `unpairOidcProvider` | `POST /oidc-pairing/unpair` `{ providerId }` | `canPair` | `{ providerId, deletedAtProvider }`. It is forgotten, with its account links, even when the provider can't be reached |
 | `verifyOidcSignIn` | `POST /oidc-pairing/verify` `{ token }` | anyone with a token | `{ token, userId }`: the bearer session |
 
 Each has a documented response, so [`@cubicecho/graphql-better-auth`](https://github.com/cubicecho/graphql-better-auth)
@@ -161,6 +161,11 @@ Messages are sentences to show the operator, and none contains the setup token.
 - **Every provider can sign in as any address it vouches for**, because accounts link by address. Adding
   one widens who can sign in to existing accounts, which is why pairing is `canPair`'s alone. Say so on the
   page where providers are added.
+- **Account links go with their provider.** better-auth knows a user by the provider's id and the subject, not
+  the issuer, so the links under an id are deleted when its provider is unpaired, when the environment's
+  provider moves to another issuer, and by `pinned: null`. The users stay, and are linked again by verified
+  address at their next sign-in. A new pairing never takes an id that still has links.
+- **Only `true` from `canPair` is a yes.**
 - **The setup token** is sent once, only to the registration endpoint named by a discovery document that
   names the pasted issuer, and is never stored or logged.
 - **Trusted origins live in the process.** Run one server process per database.

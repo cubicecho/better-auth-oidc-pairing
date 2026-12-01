@@ -7,6 +7,12 @@ export const OIDC_SCOPES = Object.freeze(['openid', 'email', 'profile']);
 /** The model `@better-auth/sso` keeps providers in. */
 export const SSO_PROVIDER_MODEL = 'ssoProvider';
 
+/** The model better-auth keeps account links in: a provider's id, the user's id there, and the user here. */
+export const ACCOUNT_MODEL = 'account';
+
+/** The provider id better-auth keeps passwords under, in the same model. */
+export const PASSWORD_PROVIDER_ID = 'credential';
+
 /** Where `@better-auth/sso` serves a provider's callback, under better-auth's base URL. */
 export const SSO_CALLBACK_PATH = '/sso/callback';
 
