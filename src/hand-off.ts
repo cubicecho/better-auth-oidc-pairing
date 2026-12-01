@@ -21,6 +21,9 @@ const IDENTIFIER_PREFIX = 'oidc-pairing-sign-in:';
 /** Bytes of randomness in a token. */
 const TOKEN_BYTES = 32;
 
+/** What better-auth ends the name of each piece with, of a cookie too large for one. */
+const COOKIE_PIECE = /\.\d+$/;
+
 type InternalAdapter = AuthContext['internalAdapter'];
 
 /**
@@ -59,7 +62,7 @@ export async function consumeHandOffToken(adapter: InternalAdapter, token: strin
 }
 
 /**
- * Takes the session's cookies off a response, keeping every other cookie (the sign-in state's expiry
+ * Takes the session's cookies off a response, in pieces or whole, keeping every other cookie (the sign-in state's expiry
  * still has to reach the browser).
  *
  * @param headers - The response headers, changed in place.
@@ -68,7 +71,8 @@ export async function consumeHandOffToken(adapter: InternalAdapter, token: strin
 export function stripSessionCookies(headers: Headers, sessionCookieNames: string[]): void {
   const kept = headers.getSetCookie().filter((cookie) => {
     const name = cookie.slice(0, cookie.indexOf('='));
-    return sessionCookieNames.includes(name) === false;
+    const isSession = [name, name.replace(COOKIE_PIECE, '')].some((one) => sessionCookieNames.includes(one));
+    return isSession === false;
   });
   headers.delete('set-cookie');
   for (const cookie of kept) {

@@ -43,6 +43,8 @@ interface TestAuthOptions {
   settings?: OidcPairingOptions['settings'];
   canPair?: OidcPairingOptions['canPair'];
   handOff?: HandOff;
+  /** Whether better-auth keeps the session in a cookie of its own. */
+  cookieCache?: boolean;
   /** A per-request base URL, as an app with no fixed address has. */
   dynamicBaseURL?: boolean;
   clientMetadata?: OidcPairingOptions['clientMetadata'];
@@ -58,6 +60,7 @@ function makeAuth(opts: TestAuthOptions = {}) {
     database: memoryAdapter(opts.db ?? emptyDb()),
     logger: { disabled: true },
     socialProviders: opts.socialProviders ?? {},
+    session: { cookieCache: { enabled: opts.cookieCache === true } },
     // As s3-artifacts-mcp does with no APP_URL: the address comes from the forwarded headers it sets itself.
     advanced: { trustedProxyHeaders: opts.dynamicBaseURL === true },
     plugins: [
@@ -150,6 +153,11 @@ async function signedInHeaders(auth: TestAuth, email = 'someone@example.com'): P
   return new Headers({ authorization: `Bearer ${session.token}` });
 }
 
+/** Where the one stored provider's discovery document is fetched from. */
+function discoveryEndpointOf(db: Db): unknown {
+  return JSON.parse(String(db.ssoProvider?.[0]?.oidcConfig)).discoveryEndpoint;
+}
+
 function refusal(code: string) {
   return expect.objectContaining({ body: expect.objectContaining({ code }) });
 }
@@ -165,6 +173,25 @@ describe('pairing', () => {
     });
     expect(oidc.registeredRedirects).toEqual([`${APP}/api/auth/sso/callback/heautou`]);
     expect(await signIn(auth, 'heautou')).toBe('owner@example.com');
+  });
+
+  it('signs in through an issuer that ends in a slash, and pairs it once', async () => {
+    const slashed = await startFakeOidc('/');
+    try {
+      const db = emptyDb();
+      const auth = makeAuth({ db });
+      await expect(pair(auth, slashed.setupUrl())).resolves.toMatchObject({ issuer: slashed.issuer });
+      expect(await signIn(auth, 'heautou')).toBe('owner@example.com');
+      expect(discoveryEndpointOf(db)).toBe(`${slashed.issuer}.well-known/openid-configuration`);
+      await expect(pair(auth, slashed.setupUrl().replace('/#', '#'))).rejects.toEqual(
+        refusal(OidcPairingErrorCode.AlreadyPaired),
+      );
+      await auth.api.unpairOidcProvider({ body: { providerId: 'heautou' } });
+      await pair(auth, slashed.setupUrl().replace('/#', '#'));
+      expect(await signIn(auth, 'heautou')).toBe('owner@example.com');
+    } finally {
+      await slashed.close();
+    }
   });
 
   it('lists providers, with issuers only for a caller who may pair', async () => {
@@ -288,6 +315,17 @@ describe("the environment's provider", () => {
     await expect(auth.api.unpairOidcProvider({ body: { providerId: 'oidc' } })).rejects.toEqual(
       refusal(OidcPairingErrorCode.SetByEnvironment),
     );
+  });
+
+  it('signs in when its issuer ends in a slash', async () => {
+    const slashed = await startFakeOidc('/');
+    try {
+      const db = emptyDb();
+      expect(await signIn(makeAuth({ db, pinned: pinnedAt(slashed) }), 'oidc')).toBe('owner@example.com');
+      expect(discoveryEndpointOf(db)).toBe(`${slashed.issuer}.well-known/openid-configuration`);
+    } finally {
+      await slashed.close();
+    }
   });
 
   it('keeps paired providers beside it, and its issuer counts as paired', async () => {
@@ -595,6 +633,17 @@ describe('signing in', () => {
     await expect(auth.api.verifyOidcSignIn({ body: { token } })).rejects.toEqual(
       refusal(OidcPairingErrorCode.InvalidSignIn),
     );
+  });
+
+  it('leaves no piece of a session cookie too large for one', async () => {
+    oidc.user = { ...oidc.user, name: 'x'.repeat(6000) };
+    const auth = makeAuth({ cookieCache: true });
+    await pair(auth);
+    const { location, cookies } = await browserSignIn(auth, 'heautou');
+    expect(location.searchParams.get('token')).not.toBeNull();
+    const { sessionToken, sessionData } = (await auth.$context).authCookies;
+    const left = cookies.filter((name) => [sessionToken, sessionData].some((cookie) => name.startsWith(cookie.name)));
+    expect(left).toEqual([]);
   });
 
   it('refuses a token past its time', async () => {

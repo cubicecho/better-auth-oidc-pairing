@@ -29,7 +29,7 @@ export async function unpair(client: RegisteredClient): Promise<void> {
 
 - A setup URL is `<issuer>#setup=<initial access token>&name=<what to call it>`. `parseSetupUrl` answers the issuer with no query, fragment or trailing slash.
 - `registerClient` reads `<issuer>/.well-known/openid-configuration` and refuses a document that names another issuer, so the setup token only goes to the registration endpoint the issuer's own document names. It also answers `provider`, the endpoints it read.
-- `discover(issuer)` does the first half alone. Give it the issuer as `parseSetupUrl` returns it, with no trailing slash.
+- `discover(issuer)` does the first half alone. It takes the issuer with or without a trailing slash, and answers it as the document spells it, which is what to store: ID tokens are checked against it character for character.
 - The stored `clientAuth` is what the provider registered, which may not be the `client_secret_basic` that was asked for. `clientSecret` is `null` for a public client.
 - `deleteClient` never throws. It answers `REMOVED`, `ALREADY_GONE`, `NOT_MANAGED`, `REFUSED` or `UNREACHABLE`; forget the pairing whatever it says.
 - Each takes `PAIRING_DEFAULTS` overrides as its last argument, such as `{ providerTimeoutMs: 5000 }`.

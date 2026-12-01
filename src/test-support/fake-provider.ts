@@ -19,6 +19,8 @@ export interface FakeProvider {
   claimedIssuer: string;
   /** Whether discovery names a registration endpoint. */
   canRegister: boolean;
+  /** Discovery fields to answer instead of the provider's own. */
+  discoveryOverrides: Record<string, string>;
   answer: RegistrationAnswer;
   /** Each registration's body and `authorization` header. */
   registrations: { body: unknown; authorization: string | undefined }[];
@@ -51,6 +53,7 @@ export async function startFakeProvider(): Promise<FakeProvider> {
     issuer,
     claimedIssuer: issuer,
     canRegister: true,
+    discoveryOverrides: {},
     answer: 'created',
     registrations: [],
     deletions: [],
@@ -77,6 +80,7 @@ async function handle(provider: FakeProvider, req: IncomingMessage, res: ServerR
       jwks_uri: `${issuer}/jwks`,
       userinfo_endpoint: `${issuer}/userinfo`,
       ...(provider.canRegister ? { registration_endpoint: `${issuer}/register` } : {}),
+      ...provider.discoveryOverrides,
     });
     return;
   }

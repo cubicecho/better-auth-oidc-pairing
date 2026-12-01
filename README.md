@@ -65,11 +65,6 @@ const auth = betterAuth({
       signedInURL: '/auth/sso',
       errorURL: '/login',
     }),
-    // Providers have no owner, and sso() declares ssoProvider.userId as required.
-    {
-      id: 'ownerless-providers',
-      schema: { ssoProvider: { fields: { userId: { type: 'string', required: false } } } },
-    },
   ],
 });
 

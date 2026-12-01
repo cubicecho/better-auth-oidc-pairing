@@ -2,7 +2,7 @@
 
 Mistakes that compile and start without an error and then go wrong, each with what happens and the fix.
 
-- [Generating the schema with userId required](#generating-the-schema-with-userid-required)
+- [Keeping userId NOT NULL](#keeping-userid-not-null)
 - [Passing pinned: null on an instance that only describes the endpoints](#passing-pinned-null-on-an-instance-that-only-describes-the-endpoints)
 - [Letting anyone pair](#letting-anyone-pair)
 - [Leaving out bearer()](#leaving-out-bearer)
@@ -18,17 +18,12 @@ Mistakes that compile and start without an error and then go wrong, each with wh
 - [Serving the ssoProvider table](#serving-the-ssoprovider-table)
 - [Installing oidcPairing on its own](#installing-oidcpairing-on-its-own)
 
-## Generating the schema with userId required
+## Keeping userId NOT NULL
 
-`sso()` declares `ssoProvider.userId` as required, and the plugin's rows have no owner. With that schema a pairing fails with a `NOT NULL` error (after registering the client, which is deleted again), and with a `pinned` provider `auth.handler` refuses every request. The memory adapter hides it, so tests pass. Add this plugin, or make the column nullable in a schema written by hand.
+`oidcPairingPlugins` makes `ssoProvider.userId` nullable in the schema better-auth generates, because the plugin's rows have no owner. A table made before, or by `sso()` alone, or a schema written by hand, may still have it `NOT NULL`: better-auth's migrations don't change a column that exists. A pairing then fails with a `NOT NULL` error (after registering the client, which is deleted again), and with a `pinned` provider `auth.handler` refuses every request. The memory adapter hides it, so tests pass. Drop the constraint.
 
-```ts
-import type { BetterAuthPlugin } from 'better-auth';
-
-export const ownerlessProviders = {
-  id: 'ownerless-providers',
-  schema: { ssoProvider: { fields: { userId: { type: 'string', required: false } } } },
-} satisfies BetterAuthPlugin;
+```sql
+ALTER TABLE "ssoProvider" ALTER COLUMN "userId" DROP NOT NULL; -- PostgreSQL
 ```
 
 ## Passing pinned: null on an instance that only describes the endpoints

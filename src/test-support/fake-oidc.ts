@@ -50,9 +50,10 @@ interface PendingCode {
 /**
  * Starts the provider.
  *
+ * @param [issuerPath] - What its issuer has after the origin.
  * @returns The provider, listening on 127.0.0.1.
  */
-export async function startFakeOidc(): Promise<FakeOidc> {
+export async function startFakeOidc(issuerPath: '' | '/' = ''): Promise<FakeOidc> {
   const { privateKey, publicKey } = await generateKeyPair('RS256');
   const jwk = { ...(await exportJWK(publicKey)), kid: 'k1', alg: 'RS256', use: 'sig' };
   const codes = new Map<string, PendingCode>();
@@ -63,7 +64,8 @@ export async function startFakeOidc(): Promise<FakeOidc> {
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address() as AddressInfo;
-  const issuer = `http://127.0.0.1:${port}`;
+  const origin = `http://127.0.0.1:${port}`;
+  const issuer = `${origin}${issuerPath}`;
 
   const oidc: FakeOidc = {
     issuer,
@@ -82,15 +84,15 @@ export async function startFakeOidc(): Promise<FakeOidc> {
   };
 
   async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const url = new URL(req.url ?? '/', issuer);
+    const url = new URL(req.url ?? '/', origin);
     if (url.pathname === '/.well-known/openid-configuration') {
       send(res, 200, {
         issuer,
-        authorization_endpoint: `${issuer}/authorize`,
-        token_endpoint: `${issuer}/token`,
-        jwks_uri: `${issuer}/jwks`,
-        userinfo_endpoint: `${issuer}/userinfo`,
-        registration_endpoint: `${issuer}/register`,
+        authorization_endpoint: `${origin}/authorize`,
+        token_endpoint: `${origin}/token`,
+        jwks_uri: `${origin}/jwks`,
+        userinfo_endpoint: `${origin}/userinfo`,
+        registration_endpoint: `${origin}/register`,
         token_endpoint_auth_methods_supported: ['client_secret_basic'],
       });
       return;
@@ -157,7 +159,7 @@ export async function startFakeOidc(): Promise<FakeOidc> {
       token_endpoint_auth_method: 'client_secret_basic',
       redirect_uris: oidc.registeredRedirects,
       registration_access_token: OIDC_REGISTRATION_TOKEN,
-      registration_client_uri: `${issuer}/register/${OIDC_CLIENT_ID}`,
+      registration_client_uri: `${origin}/register/${OIDC_CLIENT_ID}`,
     });
   }
 
