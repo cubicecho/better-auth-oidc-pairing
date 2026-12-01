@@ -44,6 +44,9 @@ What is left is the first release and moving the apps over (step 5).
 - **Trust follows the rows.** Anything that adds or removes a provider row calls `retrust` afterwards, and
   `createOriginTrust` gets the context from `init`, never a request's copy (the handler's copy rebuilds its
   own list per request). The trust lives in the process, so one server process per database.
+- **A provider's account links go when it does**, or when its issuer changes, and a pairing never takes an id
+  that has links: better-auth finds a user by provider id and subject, so a leftover link signs in whoever the
+  next provider gives that subject. Passwords (`credential`) are never deleted.
 - **A row without a `source` is not ours.** The endpoints answer NOT_FOUND for it, and the environment's id
   held by one refuses the first request.
 - **Building an instance touches no database.** `init` only sets up the trust; the first read (`ready` in

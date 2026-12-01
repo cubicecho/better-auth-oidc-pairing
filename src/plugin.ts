@@ -8,7 +8,6 @@ import { PairingError, PairingFailure } from './errors.ts';
 import { consumeHandOffToken, HandOff, mintHandOffToken, stripSessionCookies } from './hand-off.ts';
 import { fallbackName } from './names.ts';
 import { LIST_METADATA, PAIR_METADATA, UNPAIR_METADATA, VERIFY_METADATA } from './openapi.ts';
-import { providerIdFor } from './provider-id.ts';
 import {
   createPairedProvider,
   deleteProvider,
@@ -20,7 +19,7 @@ import {
   pairedProviderRow,
   type StoredProvider,
   syncPinnedProvider,
-  takenProviderIds,
+  unusedProviderId,
 } from './providers.ts';
 import {
   type DeleteOutcome,
@@ -340,7 +339,7 @@ export function oidcPairing(
               message: `At most ${settings.maxPairedProviders} providers can be paired. Remove one first.`,
             });
           }
-          const providerId = providerIdFor(setup.name, await takenProviderIds(adapter), settings);
+          const providerId = await unusedProviderId(ctx.context, setup.name, settings);
           const redirectUri = `${baseURL}${SSO_CALLBACK_PATH}/${providerId}`;
           const metadata =
             typeof options.clientMetadata === 'function' ? options.clientMetadata({ baseURL }) : options.clientMetadata;
