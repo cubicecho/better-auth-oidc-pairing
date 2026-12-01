@@ -461,7 +461,25 @@ export function oidcPairingPlugins(options: OidcPairingOptions, ssoOptions: SSOO
   const pairing = oidcPairing(options, ssoPlugin.endpoints.signInSSO, (initialized) => {
     context = initialized;
   });
-  return [ssoPlugin, pairing] as const;
+  return [withOwnerlessProviders(ssoPlugin), pairing] as const;
+}
+
+/**
+ * Makes the column for a provider's owner nullable: sso's providers are some user's, and this package's are
+ * nobody's. Only that changes, so whatever sso was set up to call the column stays.
+ *
+ * @param ssoPlugin - The sso plugin.
+ * @returns It, with the column nullable.
+ */
+function withOwnerlessProviders<Plugin extends { schema: { ssoProvider: { fields: Record<string, unknown> } } }>(
+  ssoPlugin: Plugin,
+): Plugin {
+  const { ssoProvider } = ssoPlugin.schema;
+  const userId = { ...Object(ssoProvider.fields.userId), required: false };
+  return {
+    ...ssoPlugin,
+    schema: { ...ssoPlugin.schema, ssoProvider: { ...ssoProvider, fields: { ...ssoProvider.fields, userId } } },
+  };
 }
 
 /** The status a browser redirect answers with. */

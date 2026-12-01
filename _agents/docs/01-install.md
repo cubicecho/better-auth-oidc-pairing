@@ -20,16 +20,10 @@ npm install @cubicecho/better-auth-oidc-pairing better-auth @better-auth/sso
 // auth.ts
 import { DatabaseSync } from 'node:sqlite';
 import { oidcPairingPlugins } from '@cubicecho/better-auth-oidc-pairing';
-import type { BetterAuthPlugin } from 'better-auth';
 import { betterAuth } from 'better-auth';
 import { bearer } from 'better-auth/plugins';
 
 const database = new DatabaseSync('app.db');
-
-const ownerlessProviders = {
-  id: 'ownerless-providers',
-  schema: { ssoProvider: { fields: { userId: { type: 'string', required: false } } } },
-} satisfies BetterAuthPlugin;
 
 export const auth = betterAuth({
   baseURL: 'https://app.example.com',
@@ -47,7 +41,6 @@ export const auth = betterAuth({
       signedInURL: '/auth/sso',
       errorURL: '/login',
     }),
-    ownerlessProviders,
   ],
 });
 ```
@@ -63,7 +56,7 @@ export const auth = betterAuth({
 
 Providers are rows of `@better-auth/sso`'s `ssoProvider` table, with four nullable columns the plugin adds: `name`, `source` (`env` or `paired`), `registrationAccessToken` and `registrationClientUri`. Generate or migrate the schema as for any better-auth plugin.
 
-**`ssoProvider.userId` has to be nullable.** The rows have no owner, and `sso()` declares the column as required, so a schema generated without `ownerlessProviders` refuses every pairing and the environment's provider with a `NOT NULL` error. `sso()`'s own `schema.ssoProvider.additionalFields` cannot change it: it throws on a built-in field. In a schema written by hand, drop the `NOT NULL` there.
+**`ssoProvider.userId` has to be nullable.** The rows have no owner, and `sso()` alone declares the column as required. `oidcPairingPlugins` makes it nullable in a generated schema. In a schema written by hand, or a table made before, drop the `NOT NULL`: better-auth's migrations don't change a column that exists.
 
 With one of better-auth's built-in adapters, this makes the tables:
 
