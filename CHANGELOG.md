@@ -1,3 +1,12 @@
+## [1.2.1](https://github.com/cubicecho/better-auth-oidc-pairing/compare/v1.2.0...v1.2.1) (2026-12-01)
+
+
+### Bug Fixes
+
+* keep an issuer as its document spells it, and refuse a malformed endpoint ([6dd0975](https://github.com/cubicecho/better-auth-oidc-pairing/commit/6dd0975a4e4e111f247dc4182070cdd60a43f12d))
+* make a provider's owner nullable in a generated schema ([7731ea3](https://github.com/cubicecho/better-auth-oidc-pairing/commit/7731ea361ab1e2a5442b29fc1528ba5966f99d8a))
+* take a session cookie in pieces off the callback too ([38ad134](https://github.com/cubicecho/better-auth-oidc-pairing/commit/38ad13475067dbd9d2c1bda6d4b62bcad3aead47))
+
 # [1.2.0](https://github.com/cubicecho/better-auth-oidc-pairing/compare/v1.1.1...v1.2.0) (2026-12-01)
 
 
