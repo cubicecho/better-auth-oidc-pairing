@@ -165,6 +165,7 @@ Messages are sentences to show the operator, and none contains the setup token.
   the issuer, so the links under an id are deleted when its provider is unpaired, when the environment's
   provider moves to another issuer, and by `pinned: null`. The users stay, and are linked again by verified
   address at their next sign-in. A new pairing never takes an id that still has links.
+- **Only `true` from `canPair` is a yes.**
 - **The setup token** is sent once, only to the registration endpoint named by a discovery document that
   names the pasted issuer, and is never stored or logged.
 - **Trusted origins live in the process.** Run one server process per database.

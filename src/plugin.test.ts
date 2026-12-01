@@ -199,6 +199,23 @@ describe('pairing', () => {
     ).resolves.toMatchObject({ providerId: 'heautou' });
   });
 
+  it.each([undefined, null, 0, '', 'yes', 1])(
+    'refuses a canPair that answers %j, which is not true',
+    async (answer) => {
+      const auth = makeAuth({ canPair: () => answer as unknown as boolean });
+      await expect(pair(auth)).rejects.toEqual(refusal(OidcPairingErrorCode.NotAllowed));
+      expect((await list(auth)).canPair).toBe(false);
+      expect(oidc.registrationCount).toBe(0);
+    },
+  );
+
+  it('pairs an issuer once', async () => {
+    const auth = makeAuth();
+    await pair(auth);
+    await expect(pair(auth, oidc.setupUrl('again'))).rejects.toEqual(refusal(OidcPairingErrorCode.AlreadyPaired));
+    expect(oidc.registrationCount).toBe(1);
+  });
+
   it('numbers the ids of providers that share a name, and caps how many are paired', async () => {
     const second = await startFakeOidc();
     const third = await startFakeOidc();
