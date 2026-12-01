@@ -1,3 +1,11 @@
+## [1.1.1](https://github.com/cubicecho/better-auth-oidc-pairing/compare/v1.1.0...v1.1.1) (2026-12-01)
+
+
+### Bug Fixes
+
+* delete a provider's account links with it ([be39213](https://github.com/cubicecho/better-auth-oidc-pairing/commit/be3921373a57d884ff72ce902985303103c5bfd0))
+* let only true from canPair pair ([91396d4](https://github.com/cubicecho/better-auth-oidc-pairing/commit/91396d4cc33cb1f2576da455091d593465101252))
+
 # [1.1.0](https://github.com/cubicecho/better-auth-oidc-pairing/compare/v1.0.0...v1.1.0) (2026-11-29)
 
 
