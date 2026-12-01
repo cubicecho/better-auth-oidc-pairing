@@ -383,7 +383,7 @@ export function oidcPairing(
             providerId,
             name: setup.name,
             source: ProviderSource.Paired,
-            issuer: setup.issuer,
+            issuer: provider.issuer,
           } satisfies ProviderSummary);
         },
       ),

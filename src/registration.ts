@@ -22,6 +22,7 @@ export type ClientAuthMethod = (typeof ClientAuthMethod)[keyof typeof ClientAuth
 
 /** What an issuer's discovery document says, once it has been checked as the issuer's own. */
 export interface ProviderMetadata {
+  /** The issuer, spelled as the document spells it. */
   issuer: string;
   registrationEndpoint: string;
   authorizationEndpoint: string;
@@ -83,45 +84,56 @@ export type DeleteOutcome = (typeof DeleteOutcome)[keyof typeof DeleteOutcome];
 const GONE_STATUSES: readonly number[] = [HttpStatus.Unauthorized, HttpStatus.NotFound];
 
 /**
+ * The address of an issuer's discovery document.
+ *
+ * @param issuer - The issuer, with or without a trailing slash.
+ * @returns The URL.
+ */
+export function discoveryUrl(issuer: string): string {
+  return `${trimTrailingSlashes(issuer)}${DISCOVERY_PATH}`;
+}
+
+/**
  * Reads an issuer's discovery document and checks that it is the issuer's own.
  *
- * @param issuer - The issuer, as `parseSetupUrl` returns it.
+ * @param issuer - The issuer, with or without a trailing slash.
  * @param [overrides] - Settings to use instead of `PAIRING_DEFAULTS`.
- * @returns The endpoints pairing and sign-in need.
+ * @returns The issuer as its document spells it, and the endpoints pairing and sign-in need.
  * @throws A `PairingError`: `NOT_A_PROVIDER` when the document is missing, names another issuer or lacks
  * an endpoint sign-in needs; `NO_REGISTRATION` when it has no registration endpoint.
  */
 export async function discover(issuer: string, overrides: Partial<PairingSettings> = {}): Promise<ProviderMetadata> {
   const settings = { ...PAIRING_DEFAULTS, ...overrides };
-  const response = await call(`${issuer}${DISCOVERY_PATH}`, { headers: { accept: 'application/json' } }, settings);
+  const response = await call(discoveryUrl(issuer), { headers: { accept: 'application/json' } }, settings);
   const doc = response.ok ? await jsonBody(response) : {};
   const claimedIssuer = text(doc.issuer);
   // A document naming another issuer would have the setup token sent wherever it says.
-  const isOwnDocument = claimedIssuer !== null && trimTrailingSlashes(claimedIssuer) === issuer;
+  const isOwnDocument = claimedIssuer !== null && trimTrailingSlashes(claimedIssuer) === trimTrailingSlashes(issuer);
   if (isOwnDocument === false) {
     throw new PairingError(
       PairingFailure.NotAProvider,
       `${issuer} is not an OpenID Connect provider. Check the setup URL.`,
     );
   }
-  const registrationEndpoint = text(doc.registration_endpoint);
-  if (registrationEndpoint === null) {
+  if (text(doc.registration_endpoint) === null) {
     throw new PairingError(
       PairingFailure.NoRegistration,
       'This provider does not support pairing: it offers no Dynamic Client Registration endpoint.',
     );
   }
-  const authorizationEndpoint = text(doc.authorization_endpoint);
-  const tokenEndpoint = text(doc.token_endpoint);
-  const jwksUri = text(doc.jwks_uri);
-  if (authorizationEndpoint === null || tokenEndpoint === null || jwksUri === null) {
+  const registrationEndpoint = endpoint(doc.registration_endpoint);
+  const authorizationEndpoint = endpoint(doc.authorization_endpoint);
+  const tokenEndpoint = endpoint(doc.token_endpoint);
+  const jwksUri = endpoint(doc.jwks_uri);
+  if (registrationEndpoint === null || authorizationEndpoint === null || tokenEndpoint === null || jwksUri === null) {
     throw new PairingError(
       PairingFailure.NotAProvider,
-      `${issuer} is missing an endpoint OpenID Connect sign-in needs. Check the provider's configuration.`,
+      `${issuer} is missing an endpoint pairing or sign-in needs, or has one that is not a URL. Check the provider's configuration.`,
     );
   }
   return {
-    issuer,
+    // Its spelling, not the setup URL's: ID tokens are checked against it character for character.
+    issuer: claimedIssuer,
     registrationEndpoint,
     authorizationEndpoint,
     tokenEndpoint,
@@ -181,7 +193,7 @@ export async function registerClient(
   return {
     provider,
     client: {
-      issuer: setup.issuer,
+      issuer: provider.issuer,
       clientId,
       clientSecret: text(body.client_secret),
       // The provider's answer is what counts, not what was asked for.
@@ -325,7 +337,8 @@ async function call(url: string, init: RequestInit, settings: PairingSettings): 
   try {
     return await fetch(url, { ...init, signal: AbortSignal.timeout(settings.providerTimeoutMs) });
   } catch {
-    throw new PairingError(PairingFailure.NotAProvider, `Could not reach ${new URL(url).origin}. Check the setup URL.`);
+    const origin = URL.canParse(url) ? new URL(url).origin : 'the provider';
+    throw new PairingError(PairingFailure.NotAProvider, `Could not reach ${origin}. Check the setup URL.`);
   }
 }
 
@@ -394,4 +407,15 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  */
 function text(value: unknown): string | null {
   return typeof value === 'string' && value !== '' ? value : null;
+}
+
+/**
+ * Reads an endpoint out of a discovery document.
+ *
+ * @param value - The member.
+ * @returns The URL, or null when it is missing or isn't one.
+ */
+function endpoint(value: unknown): string | null {
+  const url = text(value);
+  return url !== null && URL.canParse(url) ? url : null;
 }

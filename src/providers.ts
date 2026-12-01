@@ -1,10 +1,10 @@
 import type { AuthContext } from 'better-auth';
 import * as z from 'zod';
-import { ACCOUNT_MODEL, DISCOVERY_PATH, OIDC_SCOPES, PASSWORD_PROVIDER_ID, SSO_PROVIDER_MODEL } from './consts.ts';
+import { ACCOUNT_MODEL, OIDC_SCOPES, PASSWORD_PROVIDER_ID, SSO_PROVIDER_MODEL } from './consts.ts';
 import type { PairingSettings } from './defaults.ts';
 import { CLAIM_MAPPING } from './names.ts';
 import { providerIdFor } from './provider-id.ts';
-import type { ClientAuthMethod, ProviderMetadata, RegisteredClient } from './registration.ts';
+import { type ClientAuthMethod, discoveryUrl, type ProviderMetadata, type RegisteredClient } from './registration.ts';
 import { trimTrailingSlashes } from './setup-url.ts';
 
 // The providers this package keeps, as rows of @better-auth/sso's `ssoProvider` table, with the
@@ -184,14 +184,14 @@ export function pairedProviderRow(
 ): PairedProviderRow {
   return {
     providerId,
-    issuer: client.issuer,
-    domain: new URL(client.issuer).hostname,
+    issuer: provider.issuer,
+    domain: new URL(provider.issuer).hostname,
     name,
     source: ProviderSource.Paired,
     registrationAccessToken: client.registrationAccessToken,
     registrationClientUri: client.registrationClientUri,
     oidcConfig: JSON.stringify({
-      issuer: client.issuer,
+      issuer: provider.issuer,
       clientId: client.clientId,
       clientSecret: client.clientSecret,
       tokenEndpointAuthentication: client.clientAuth,
@@ -199,7 +199,7 @@ export function pairedProviderRow(
       tokenEndpoint: provider.tokenEndpoint,
       jwksEndpoint: provider.jwksUri,
       userInfoEndpoint: provider.userinfoEndpoint ?? undefined,
-      discoveryEndpoint: `${client.issuer}${DISCOVERY_PATH}`,
+      discoveryEndpoint: discoveryUrl(provider.issuer),
       pkce: true,
       scopes: OIDC_SCOPES,
       mapping: CLAIM_MAPPING,
@@ -260,7 +260,7 @@ export async function syncPinnedProvider(
       clientId: pinned.clientId,
       clientSecret: pinned.clientSecret,
       tokenEndpointAuthentication: pinned.clientAuth,
-      discoveryEndpoint: `${pinned.issuer}${DISCOVERY_PATH}`,
+      discoveryEndpoint: discoveryUrl(pinned.issuer),
       pkce: true,
       scopes: OIDC_SCOPES,
       mapping: CLAIM_MAPPING,

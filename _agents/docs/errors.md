@@ -15,7 +15,7 @@ Every refusal is a better-auth `APIError` whose `body.code` says why. Over HTTP 
 | `SET_BY_ENVIRONMENT` | 403 | Unpairing the environment's provider |
 | `INVALID_SIGN_IN` | 400 | A one-time token that is unknown, spent or expired |
 | `BAD_URL` | 400 | The text is not a setup URL |
-| `NOT_A_PROVIDER` | 400 | Nothing answers as an OIDC provider, its discovery document names another issuer or lacks an endpoint, or its answer makes no sense |
+| `NOT_A_PROVIDER` | 400 | Nothing answers as an OIDC provider, its discovery document names another issuer, or lacks an endpoint or has one that is not a URL, or its answer makes no sense |
 | `NO_REGISTRATION` | 400 | The provider has no registration endpoint |
 | `EXPIRED` | 400 | The setup URL has expired, was used already or was cancelled |
 | `REFUSED` | 400 | The provider would not register the app, or registered it with no client secret |

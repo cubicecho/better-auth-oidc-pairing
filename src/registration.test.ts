@@ -62,6 +62,24 @@ describe('discover', () => {
     expect(await reason(discover(provider.issuer))).toBe(PairingFailure.NoRegistration);
   });
 
+  it('keeps the issuer as the document spells it, however it was asked for', async () => {
+    provider.claimedIssuer = `${provider.issuer}/`;
+    expect((await discover(provider.issuer)).issuer).toBe(`${provider.issuer}/`);
+    expect((await discover(`${provider.issuer}/`)).issuer).toBe(`${provider.issuer}/`);
+    provider.claimedIssuer = provider.issuer;
+    expect((await discover(`${provider.issuer}/`)).issuer).toBe(provider.issuer);
+  });
+
+  it.each(['registration_endpoint', 'authorization_endpoint', 'token_endpoint', 'jwks_uri'])(
+    'refuses a %s that is not a URL',
+    async (field) => {
+      for (const value of ['nonsense', '/relative', 'http://']) {
+        provider.discoveryOverrides = { [field]: value };
+        expect(await reason(discover(provider.issuer))).toBe(PairingFailure.NotAProvider);
+      }
+    },
+  );
+
   it('calls an unreachable issuer not a provider', async () => {
     const { issuer } = provider;
     await provider.close();
@@ -98,6 +116,11 @@ describe('registerClient', () => {
     provider.claimedIssuer = 'https://evil.example.com';
     expect(await reason(registerClient(setup(), CLIENT))).toBe(PairingFailure.NotAProvider);
     expect(provider.registrations).toEqual([]);
+  });
+
+  it('gives the client the issuer the document names', async () => {
+    provider.claimedIssuer = `${provider.issuer}/`;
+    expect((await registerClient(setup(), CLIENT)).client.issuer).toBe(`${provider.issuer}/`);
   });
 
   it('says a spent setup URL has expired', async () => {
@@ -190,6 +213,11 @@ describe('updateClientRedirect', () => {
       (old ?? '').replace('/api/auth/callback/oidc', '/api/auth/sso/callback/x'),
     );
     expect(provider.redirectUris).toEqual(['https://app.example.com/api/auth/sso/callback/x']);
+  });
+
+  it('says a client URI that is not a URL could not be reached', async () => {
+    const client = { ...(await registerClient(setup(), CLIENT)).client, registrationClientUri: 'nonsense' };
+    expect(await reason(updateClientRedirect(client, 'https://app.example.com/new'))).toBe(PairingFailure.NotAProvider);
   });
 
   it('says a pairing the provider no longer knows has to be paired again', async () => {
