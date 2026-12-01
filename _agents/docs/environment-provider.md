@@ -43,11 +43,13 @@ export const plugins = oidcPairingPlugins({
 
 | `pinned` | At the first request |
 |---|---|
-| A provider | The `oidc` row is written, or rewritten to match |
-| `null` | An `oidc` row written before is deleted |
+| A provider | The `oidc` row is written, or rewritten to match. Another issuer also deletes the account links under `oidc` |
+| `null` | An `oidc` row written before is deleted, with the account links under `oidc` |
 | Left out | The `oidc` row is not touched |
 
 Leave it out on an instance that only describes the endpoints and shares a database with the real one, such as one built for GraphQL codegen. Paired rows are never touched by any of the three.
+
+Users whose links were deleted stay, and are linked again by verified address at their next sign-in. Links already under `oidc` when its row is first written stay too: an app [moving over](migrating-from-genericoauth.md) brings them. If they belong to another provider, delete those `account` rows first.
 
 ## When things run
 

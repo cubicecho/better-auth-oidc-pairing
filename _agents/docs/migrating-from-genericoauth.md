@@ -52,6 +52,6 @@ The environment's provider's redirect URI is now `<baseURL>/sso/callback/oidc`. 
 
 ## Accounts
 
-A user whose account was made under another provider id is linked by address at the first sign-in, which needs the provider to send `email_verified: true` ([account linking](options.md#account-linking)).
+A user whose account was made under another provider id is linked by address at the first sign-in, which needs the provider to send `email_verified: true` ([account linking](options.md#account-linking)). Links under `oidc` carry on for the environment's provider, so delete any that belonged to the pairing unless both are the same issuer.
 
 A public client has to become a confidential one: `@better-auth/sso` needs a client secret.

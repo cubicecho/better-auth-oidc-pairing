@@ -55,7 +55,7 @@ export const auth = betterAuth({
 - `oidcPairingPlugins` returns `sso()` set up for pairing, then the pairing plugin. Don't add another `sso()`. Its second argument takes `sso()`'s other options.
 - It sets `providersLimit: 0` (so `/sso/register` is closed and pairing is the only way in) and `trustEmailVerified: true`. Passing either has no effect.
 - `bearer()` is what makes the session token that a sign-in ends in work as `Authorization: Bearer`. Leave it out only with `handOff: 'cookie'` ([sign-in](sign-in.md)).
-- `canPair` answers `true` or `false`. It decides who can add a way to sign in to everyone's account ([options](options.md#who-may-pair)).
+- Only `true` from `canPair` is a yes. It decides who can add a way to sign in to everyone's account ([options](options.md#who-may-pair)).
 - `pinned` is the provider from the app's environment ([environment provider](environment-provider.md)).
 - `signedInURL` and `errorURL` take a full URL, or a path on the origin the request came in on.
 

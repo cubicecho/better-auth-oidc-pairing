@@ -13,7 +13,7 @@ Who may pair, the extra client metadata to register, the hooks around a pairing,
 
 ## Who may pair
 
-`canPair({ userId })` decides who may pair and unpair, and who sees issuer URLs. `userId` is `null` for a caller with no session. It may be async, and it answers `true` or `false`.
+`canPair({ userId })` decides who may pair and unpair, and who sees issuer URLs. `userId` is `null` for a caller with no session. It may be async. Only `true` is a yes.
 
 Every provider can sign in as any address it vouches for, so whoever can pair can sign in as anyone. Let in an owner or an admin, plus anyone while there are no accounts on a new instance:
 
@@ -118,6 +118,8 @@ export const account: BetterAuthOptions['account'] = {
   accountLinking: { requireLocalEmailVerified: true },
 };
 ```
+
+better-auth finds a user by the provider's id and the subject, whatever the issuer. So the links under an id are deleted when its provider is unpaired, when the environment's provider moves to another issuer, and by `pinned: null`. A pairing never takes an id that has links, that a social provider has, or `credential`.
 
 A provider that does not send `email_verified: true` can make a new account, but is never linked to an existing one by address. Both refusals land on `errorURL?error=account+not+linked`.
 

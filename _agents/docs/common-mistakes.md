@@ -33,7 +33,7 @@ export const ownerlessProviders = {
 
 ## Passing pinned: null on an instance that only describes the endpoints
 
-`null` deletes the environment's row at the first request, so a codegen or schema-only instance that shares the database takes away the real instance's sign-in until that restarts. Leave `pinned` out there.
+`null` deletes the environment's row and the account links under its id at the first request, so a codegen or schema-only instance that shares the database takes away the real instance's sign-in until that restarts. Leave `pinned` out there.
 
 ```ts
 import { oidcPairingPlugins } from '@cubicecho/better-auth-oidc-pairing';

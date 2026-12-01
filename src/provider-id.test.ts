@@ -15,6 +15,10 @@ describe('providerIdFor', () => {
     expect(providerIdFor(PAIRING_DEFAULTS.pinnedProviderId, [])).toBe(`${PAIRING_DEFAULTS.pinnedProviderId}-2`);
   });
 
+  it('never answers the id passwords are kept under', () => {
+    expect(providerIdFor('Credential', [])).toBe('credential-2');
+  });
+
   it('keeps to the length limit, numbered or not', () => {
     const long = 'a'.repeat(100);
     const first = providerIdFor(long, [], { providerIdMaxLength: 10 });

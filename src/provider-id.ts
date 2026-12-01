@@ -1,3 +1,4 @@
+import { PASSWORD_PROVIDER_ID } from './consts.ts';
 import { PAIRING_DEFAULTS, type PairingSettings } from './defaults.ts';
 
 /** What a provider is called when its name has nothing a slug can be made of. */
@@ -10,13 +11,14 @@ const FIRST_SUFFIX = 2;
  * is also the last part of its callback path, so it stays URL-safe.
  *
  * @param name - What the setup URL calls the provider.
- * @param taken - The ids already in use. The environment's id is always treated as taken.
+ * @param taken - The ids already in use. The environment's id and the one passwords are kept under
+ * always count as taken.
  * @param [overrides] - Settings to use instead of `PAIRING_DEFAULTS`.
  * @returns An id no provider has.
  */
 export function providerIdFor(name: string, taken: Iterable<string>, overrides: Partial<PairingSettings> = {}): string {
   const { pinnedProviderId, providerIdMaxLength } = { ...PAIRING_DEFAULTS, ...overrides };
-  const used = new Set([...taken, pinnedProviderId]);
+  const used = new Set([...taken, pinnedProviderId, PASSWORD_PROVIDER_ID]);
   const base = slug(name, providerIdMaxLength);
   let id = base;
   for (let suffix = FIRST_SUFFIX; used.has(id); suffix++) {

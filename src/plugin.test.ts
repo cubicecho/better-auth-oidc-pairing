@@ -1,4 +1,4 @@
-import { betterAuth } from 'better-auth';
+import { type BetterAuthOptions, betterAuth } from 'better-auth';
 import { memoryAdapter } from 'better-auth/adapters/memory';
 import { bearer } from 'better-auth/plugins';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -48,6 +48,7 @@ interface TestAuthOptions {
   clientMetadata?: OidcPairingOptions['clientMetadata'];
   afterPair?: OidcPairingOptions['afterPair'];
   afterUnpair?: OidcPairingOptions['afterUnpair'];
+  socialProviders?: BetterAuthOptions['socialProviders'];
 }
 
 function makeAuth(opts: TestAuthOptions = {}) {
@@ -56,6 +57,7 @@ function makeAuth(opts: TestAuthOptions = {}) {
     baseURL: opts.dynamicBaseURL ? { allowedHosts: ['*'], protocol: 'auto', fallback: APP } : APP,
     database: memoryAdapter(opts.db ?? emptyDb()),
     logger: { disabled: true },
+    socialProviders: opts.socialProviders ?? {},
     // As s3-artifacts-mcp does with no APP_URL: the address comes from the forwarded headers it sets itself.
     advanced: { trustedProxyHeaders: opts.dynamicBaseURL === true },
     plugins: [
@@ -197,6 +199,16 @@ describe('pairing', () => {
     ).resolves.toMatchObject({ providerId: 'heautou' });
   });
 
+  it.each([undefined, null, 0, '', 'yes', 1])(
+    'refuses a canPair that answers %j, which is not true',
+    async (answer) => {
+      const auth = makeAuth({ canPair: () => answer as unknown as boolean });
+      await expect(pair(auth)).rejects.toEqual(refusal(OidcPairingErrorCode.NotAllowed));
+      expect((await list(auth)).canPair).toBe(false);
+      expect(oidc.registrationCount).toBe(0);
+    },
+  );
+
   it('pairs an issuer once', async () => {
     const auth = makeAuth();
     await pair(auth);
@@ -324,6 +336,137 @@ describe("the environment's provider", () => {
     await list(makeAuth({ db, pinned: pinnedAt(oidc) }));
     const describing = makeAuth({ db });
     expect((await list(describing)).providers.map(({ source }) => source)).toEqual(['env']);
+  });
+});
+
+describe('account links', () => {
+  let second: FakeOidc;
+
+  beforeEach(async () => {
+    second = await startFakeOidc();
+    // Two providers that number their users alike: one subject, two people.
+    oidc.user = { sub: '1', email: 'admin@example.com', emailVerified: true, name: 'Admin' };
+    second.user = { sub: '1', email: 'someone@example.com', emailVerified: true, name: 'Someone' };
+  });
+
+  afterEach(async () => {
+    await second.close();
+  });
+
+  function unpair(auth: TestAuth) {
+    return auth.api.unpairOidcProvider({ body: { providerId: 'heautou' } });
+  }
+
+  function linkedProviders(db: Db) {
+    return db.account.map(({ providerId }) => providerId);
+  }
+
+  function link(db: Db, providerId: string, accountId: string) {
+    const now = new Date();
+    const userId = 'user-of-the-link';
+    db.user.push({
+      id: userId,
+      email: 'linked@example.com',
+      name: 'Linked',
+      emailVerified: true,
+      createdAt: now,
+      updatedAt: now,
+    });
+    db.account.push({ id: `link-${providerId}`, providerId, accountId, userId, createdAt: now, updatedAt: now });
+  }
+
+  it('go with the provider, so the next one under its id signs in its own users', async () => {
+    const db = emptyDb();
+    const auth = makeAuth({ db });
+    await pair(auth);
+    expect(await signIn(auth, 'heautou')).toBe('admin@example.com');
+    await unpair(auth);
+    expect(linkedProviders(db)).toEqual([]);
+
+    await expect(pair(auth, second.setupUrl())).resolves.toMatchObject({ providerId: 'heautou' });
+    expect(await signIn(auth, 'heautou')).toBe('someone@example.com');
+  });
+
+  it('are made again by verified address when the same provider is paired again', async () => {
+    const db = emptyDb();
+    const auth = makeAuth({ db });
+    await pair(auth);
+    await signIn(auth, 'heautou');
+    await unpair(auth);
+    await pair(auth);
+    expect(await signIn(auth, 'heautou')).toBe('admin@example.com');
+    expect(db.user).toHaveLength(1);
+  });
+
+  it("are left alone when they are another provider's, or a password", async () => {
+    const db = emptyDb();
+    link(db, 'other', '1');
+    link(db, 'credential', 'user-of-the-link');
+    const auth = makeAuth({ db });
+    await pair(auth);
+    await signIn(auth, 'heautou');
+    await unpair(auth);
+    expect(linkedProviders(db)).toEqual(['other', 'credential']);
+  });
+
+  it('keep an id from being used again while any still hold it', async () => {
+    const db = emptyDb();
+    link(db, 'heautou', '1');
+    const auth = makeAuth({ db });
+    await expect(pair(auth)).resolves.toMatchObject({ providerId: 'heautou-2' });
+    expect(await signIn(auth, 'heautou-2')).toBe('admin@example.com');
+  });
+
+  it('never put passwords or another sign-in method under a pairing', async () => {
+    const db = emptyDb();
+    const auth = makeAuth({ db });
+    await expect(pair(auth, oidc.setupUrl('credential'))).resolves.toMatchObject({ providerId: 'credential-2' });
+    const social = makeAuth({ socialProviders: { google: { clientId: 'id', clientSecret: 'secret' } } });
+    await expect(pair(social, oidc.setupUrl('Google'))).resolves.toMatchObject({ providerId: 'google-2' });
+  });
+
+  it('never lose a password to unpairing a provider already kept under its id', async () => {
+    const db = emptyDb();
+    link(db, 'credential', 'user-of-the-link');
+    db.ssoProvider.push({
+      id: 'row-1',
+      providerId: 'credential',
+      issuer: oidc.issuer,
+      domain: '127.0.0.1',
+      source: 'paired',
+    });
+    const auth = makeAuth({ db });
+    await auth.api.unpairOidcProvider({ body: { providerId: 'credential' } });
+    expect((await list(auth)).providers).toEqual([]);
+    expect(linkedProviders(db)).toEqual(['credential']);
+  });
+
+  it("go when the environment's provider moves to another issuer", async () => {
+    const db = emptyDb();
+    expect(await signIn(makeAuth({ db, pinned: pinnedAt(oidc) }), 'oidc')).toBe('admin@example.com');
+    expect(await signIn(makeAuth({ db, pinned: pinnedAt(second) }), 'oidc')).toBe('someone@example.com');
+  });
+
+  it("go when the environment's provider is removed, before another takes its id", async () => {
+    const db = emptyDb();
+    expect(await signIn(makeAuth({ db, pinned: pinnedAt(oidc) }), 'oidc')).toBe('admin@example.com');
+    await list(makeAuth({ db, pinned: null }));
+    expect(linkedProviders(db)).toEqual([]);
+    expect(await signIn(makeAuth({ db, pinned: pinnedAt(second) }), 'oidc')).toBe('someone@example.com');
+  });
+
+  it("stay when the environment's provider is only renamed, or its issuer gains a slash", async () => {
+    const db = emptyDb();
+    await signIn(makeAuth({ db, pinned: pinnedAt(oidc, 'Before') }), 'oidc');
+    await list(makeAuth({ db, pinned: pinnedAt(oidc, 'After') }));
+    await list(makeAuth({ db, pinned: { ...pinnedAt(oidc), issuer: `${oidc.issuer}/` } }));
+    expect(linkedProviders(db)).toEqual(['oidc']);
+  });
+
+  it("stay when the environment's provider is first written, for an app moving over with the id", async () => {
+    const db = emptyDb();
+    link(db, 'oidc', '1');
+    expect(await signIn(makeAuth({ db, pinned: pinnedAt(oidc) }), 'oidc')).toBe('linked@example.com');
   });
 });
 

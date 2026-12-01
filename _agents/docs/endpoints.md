@@ -14,7 +14,7 @@ Routes are under better-auth's base path (`/api/auth`).
 
 - `issuer` is `null` for a caller `canPair` turns away. `source` is `env` or `paired`. The list is in no set order.
 - Providers in `ssoProvider` with no `source` were not written by this plugin. They are not listed, and unpairing one answers `NO_SUCH_PROVIDER`.
-- Unpairing forgets the provider whatever the provider says, and `deletedAtProvider` tells how it went: `REMOVED`, `ALREADY_GONE`, `NOT_MANAGED`, `REFUSED` or `UNREACHABLE`. Accounts and sessions made through it stay.
+- Unpairing forgets the provider whatever the provider says, and `deletedAtProvider` tells how it went: `REMOVED`, `ALREADY_GONE`, `NOT_MANAGED`, `REFUSED` or `UNREACHABLE`. The account links made through it are deleted, so its users are linked again by verified address if it is paired again. The users and their sessions stay.
 
 ```ts
 import { auth } from './auth.ts';
