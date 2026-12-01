@@ -1,6 +1,6 @@
 {
   "name": "@cubicecho/better-auth-oidc-pairing",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "description": "Pair a better-auth app with an OIDC provider from a setup URL: Dynamic Client Registration (RFC 7591/7592) on top of @better-auth/sso.",
   "license": "MIT",
   "author": "Benjamin Van Treese",

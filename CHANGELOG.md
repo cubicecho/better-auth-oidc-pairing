@@ -1,3 +1,10 @@
+# [1.2.0](https://github.com/cubicecho/better-auth-oidc-pairing/compare/v1.1.1...v1.2.0) (2026-12-01)
+
+
+### Features
+
+* ship agent docs in the package ([c43492e](https://github.com/cubicecho/better-auth-oidc-pairing/commit/c43492e91b03a53685759e927004776aef25625d))
+
 ## [1.1.1](https://github.com/cubicecho/better-auth-oidc-pairing/compare/v1.1.0...v1.1.1) (2026-12-01)
 
 
